@@ -582,7 +582,7 @@ export class MatchSimulation implements SimContext {
           g.activators = null;
           this.geo.setMembraneSolid(gateTeam, true);
           this.physics.setMembraneSolid(gateTeam, true);
-          this.events.push({ type: "gateClosed", tick: this.tick, teamId: gateTeam });
+          this.events.push({ type: "gateClosed", tick: this.tick, teamId: attacker });
         }
         continue;
       }

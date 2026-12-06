@@ -91,6 +91,7 @@ export type MatchEvent =
       distance: number;
     }
   | { type: "disabled"; tick: number; athleteId: string; byId: string }
+  /* ゲート関連イベントの teamId は攻撃側（ゲートを起動・通過しようとする陣営） */
   | { type: "activationStarted"; tick: number; teamId: TeamId; operatorIds: readonly [string, string] }
   | { type: "activationInterrupted"; tick: number; teamId: TeamId; progressSec: number }
   | { type: "gateOpened"; tick: number; teamId: TeamId; operatorIds: readonly [string, string] }
