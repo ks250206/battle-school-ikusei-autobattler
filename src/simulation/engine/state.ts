@@ -131,6 +131,8 @@ export class AthleteRuntime {
   aimTargetIdx = -1;
   operating: PanelId | null = null;
   wantsOperate: PanelId | null = null;
+  /** 操作中の腕をロックされた後、逆の腕で掴み直せるようになるティック */
+  regripTick = 0;
   task: Task | null = null;
   /** チーム指示に従うか（指示更新ごとに抽選） */
   taskComply = true;
@@ -237,6 +239,14 @@ export class AthleteRuntime {
     return this.dominant === "right" ? "leftArm" : "rightArm";
   }
 
+  /** パネル操作に使う腕（逆腕を優先）。使える腕がなければ null。 */
+  panelArm(): Limb | null {
+    if (this.disabled) return null;
+    if (!this.isLocked(this.offArm)) return this.offArm;
+    if (!this.isLocked(this.dominantArm)) return this.dominantArm;
+    return null;
+  }
+
   /** 射撃に使える腕（パネル操作に占有されていない）。null なら射撃不可。 */
   shootingArm(): { limb: Limb; offHand: boolean } | null {
     if (this.disabled) return null;
@@ -272,8 +282,10 @@ export type TeamRuntime = {
   maxProgressTicks: number;
   gateOpens: number;
   reassignments: number;
-  /** 自陣パネルが操作されている（と知っている） */
+  /** 自陣パネル・ゲート付近に敵がいる（と知っている）、または自陣ゲートが起動・開門中 */
   alert: boolean;
+  /** 自陣ゲートが起動・開門中（スコアボード相当の公開情報） */
+  gateUnderAttack: boolean;
   /** ボクセルごとの在圏ティック */
   presence: Float64Array;
 };

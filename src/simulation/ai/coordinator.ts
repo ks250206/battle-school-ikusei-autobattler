@@ -19,6 +19,9 @@ const ROLE_TASK_AFFINITY: Readonly<Record<Role, Readonly<Record<Task, number>>>>
 
 /** 自陣パネル・ゲートからこの距離以内に敵を認識すると警戒状態 */
 export const ALERT_RADIUS = 12;
+/** 自陣ゲートからこの距離以内に敵がこの人数以上いると警戒状態（押し込まれている） */
+export const PRESSURE_RADIUS = 25;
+export const PRESSURE_COUNT = 3;
 
 export const TASK_FIELD: Readonly<Record<Task, GoalKind>> = {
   panelA: "panelA",
@@ -42,12 +45,13 @@ export function evaluateSituation(ctx: SimContext, team: TeamRuntime): Situation
   if (remaining < secToTicks(40)) return "endgame";
   const own = activeCount(ctx, team.id);
   const enemy = activeCount(ctx, otherTeam(team.id));
-  const ownGate = ctx.gates[team.id];
-  const enemyGate = ctx.gates[otherTeam(team.id)];
+  // 人数差と、時間切れ判定に使う最大起動進捗の差で判断する。
+  // 自陣ゲートへの攻撃は一時的な脅威なので警戒（守備への帰還）で扱い、ここでは「劣勢」に数えない
+  // （劣勢→攻撃的モードへの切替で守備が手薄になるのを防ぐ）。
   let score = own - enemy;
-  if (ownGate.progressTicks > 0 || ownGate.openTicksLeft > 0) score -= 2;
-  if (enemyGate.progressTicks > 0 || enemyGate.openTicksLeft > 0) score += 1;
-  if (team.alert) score -= 1;
+  const enemyTeam = ctx.teams[otherTeam(team.id)];
+  if (team.maxProgressTicks > enemyTeam.maxProgressTicks) score += 1;
+  else if (team.maxProgressTicks < enemyTeam.maxProgressTicks) score -= 1;
   if (score >= 2) return "ahead";
   if (score <= -2) return "behind";
   return "even";
@@ -68,8 +72,13 @@ export function coordinateTeam(ctx: SimContext, team: TeamRuntime): void {
 
   // 自陣パネルの脅威
   const ownGate = ctx.arena.gates[team.id];
-  team.alert = false;
+  const ownGateRt = ctx.gates[team.id];
+  // 起動進捗・開門は公開情報なので、敵を視認していなくても警戒できる
+  team.gateUnderAttack = ownGateRt.progressTicks > 0 || ownGateRt.openTicksLeft > 0;
+  team.alert = team.gateUnderAttack;
+  const pressing = new Set<number>();
   for (const idx of team.members) {
+    if (team.alert) break;
     const a = ctx.athletes[idx]!;
     if (a.disabled) continue;
     for (const e of knownEnemies(ctx, a)) {
@@ -81,9 +90,11 @@ export function coordinateTeam(ctx: SimContext, team: TeamRuntime): void {
         team.alert = true;
         break;
       }
+      if (distance(e.pos, ownGate.center) < PRESSURE_RADIUS) pressing.add(e.idx);
     }
     if (team.alert) break;
   }
+  if (pressing.size >= PRESSURE_COUNT) team.alert = true;
 
   // 状況別モード。戦術革新を持つキャプテンなら即時、そうでなければ20秒に1回まで切り替える。
   const situation = evaluateSituation(ctx, team);

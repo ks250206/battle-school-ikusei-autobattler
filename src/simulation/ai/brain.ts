@@ -22,6 +22,9 @@ import { eyePos, type KnownEnemy, knownEnemies } from "./perception";
 /** 最小継続時間（アンカー到着直後の再発進を抑制） */
 export const MIN_DWELL_SEC = 0.5;
 
+/** 警戒時に守備へ戻る選手の到達予測の上限（秒） */
+const FALLBACK_SEC = { alert: 9, underAttack: 16, rush: 9 } as const;
+
 type Goal = Readonly<{ kind: GoalKind; label: string; attack: boolean; task: Task | null }>;
 
 type Weights = Readonly<{
@@ -62,8 +65,17 @@ function chooseGoal(ctx: SimContext, a: AthleteRuntime): Goal {
   const bias = team.tactics.attackBias;
   const def = (kind: GoalKind, attack: boolean): Goal => ({ kind, label: GOAL_LABELS[kind], attack, task: null });
   if (team.alert && (a.role === "defender" || mode === "defensive")) return def("defend", false);
-  // 警戒時：自陣に近い非担当の選手は守備へ戻る（ゲート突撃中を除く）
-  if (team.alert && mode !== "gateRush" && costToGoal(ctx, a, "defend") < 9) return def("defend", false);
+  // 警戒時：自陣に近い非担当の選手は守備へ戻る。起動・開門中はより遠くからも戻る（ゲート突撃中は近い選手のみ）
+  if (team.alert) {
+    const reach = team.gateUnderAttack
+      ? mode === "gateRush"
+        ? FALLBACK_SEC.rush
+        : FALLBACK_SEC.underAttack
+      : mode === "gateRush"
+        ? 0
+        : FALLBACK_SEC.alert;
+    if (reach > 0 && costToGoal(ctx, a, "defend") < reach) return def("defend", false);
+  }
   switch (a.role) {
     case "defender":
       return mode === "gateRush" && bias >= 70 ? def("mid", true) : def("defend", false);

@@ -4,7 +4,7 @@ import { generateNpcAthlete } from "../athlete/generate";
 import type { Aptitude, Athlete, Role } from "../athlete/types";
 import { buildMatchConfig, buildMatchTeam } from "../match/config";
 import type { MatchConfig, MatchResult } from "../match/types";
-import { DEFAULT_TACTICS } from "../team/tactics";
+import { DEFAULT_TACTICS, type Tactics } from "../team/tactics";
 import type { TeamDefinition } from "../team/types";
 import { careerTeammateLevel, toRegisteredAthlete } from "./career";
 import { MATCH_TURNS } from "./calendar";
@@ -30,6 +30,26 @@ const RIVAL_ROSTER: readonly [Aptitude, Role][] = [
   ["allrounder", "defender"],
   ["allrounder", "supporter"],
   ["tactician", "scout"],
+];
+
+/**
+ * 対抗校の戦術（定期試合ごとに巡回）。どれも既定戦術に対して極端に有利・不利にならない組み合わせ。
+ * （以前は3戦ごとに攻撃比重65の包囲型が続き、その試合だけ勝率9割になっていた）
+ */
+const RIVAL_TACTICS: readonly Partial<Tactics>[] = [
+  { attackBias: 50, gatePriority: 60, formation: "center" },
+  {
+    attackBias: 45,
+    gatePriority: 45,
+    formation: "flank",
+    modes: { even: "attrition", ahead: "defensive", behind: "balanced", endgame: "gateRush" },
+  },
+  {
+    attackBias: 60,
+    gatePriority: 70,
+    formation: "center",
+    modes: { even: "balanced", ahead: "balanced", behind: "gateRush", endgame: "gateRush" },
+  },
 ];
 
 export type CareerMatchSetup = Readonly<{
@@ -96,8 +116,7 @@ export function buildCareerMatch(state: CareerState, pm: PendingCareerMatch, sim
     captainId: rivals[7]!.id,
     tactics: {
       ...DEFAULT_TACTICS,
-      attackBias: 45 + (index % 3) * 10,
-      formation: (["center", "flank", "encircle"] as const)[index % 3]!,
+      ...RIVAL_TACTICS[index % RIVAL_TACTICS.length]!,
     },
     origin: "npc",
     updatedAt: state.updatedAt,
