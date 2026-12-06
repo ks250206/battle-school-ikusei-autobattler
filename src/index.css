@@ -1,0 +1,40 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", system-ui, sans-serif;
+  --color-blue-team: #38bdf8;
+  --color-red-team: #fb923c;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+html {
+  background-color: #020617;
+  color: #e2e8f0;
+  color-scheme: dark;
+}
+
+body {
+  background: radial-gradient(ellipse at top, #0b1530 0%, #020617 60%);
+  background-attachment: fixed;
+}
+
+:focus-visible {
+  outline: 2px solid #facc15;
+  outline-offset: 2px;
+}
+
+.reduce-motion *,
+.reduce-motion *::before,
+.reduce-motion *::after {
+  animation-duration: 0s !important;
+  transition-duration: 0s !important;
+}
+
+input[type="range"] {
+  accent-color: #38bdf8;
+}
