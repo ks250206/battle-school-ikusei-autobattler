@@ -1,7 +1,9 @@
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 import { RULES, secToTicks } from "../../src/domain/match/rules";
 import type { MatchEvent, MatchResult } from "../../src/domain/match/types";
+import { LIMB_BIT } from "../../src/domain/match/types";
 import { coordinateTeam } from "../../src/simulation/ai/coordinator";
+import { computeKick } from "../../src/simulation/ai/movement";
 import { eyePos, perceive } from "../../src/simulation/ai/perception";
 import { MatchSimulation } from "../../src/simulation/engine/match";
 import { runMatchHeadless } from "../../src/simulation/headless";
@@ -101,6 +103,89 @@ describe("試合ルール", () => {
     for (const s of eventsOf(result, "shot")) {
       const t = disabledAt.get(s.shooterId);
       if (t !== undefined) expect(s.tick).toBeLessThanOrEqual(t);
+    }
+  });
+});
+
+describe("ロック状態", () => {
+  it("両陣営が同一ティックで勝利条件を満たすと同時勝利（引き分け）になる", () => {
+    const sim = new MatchSimulation(npcConfig("npc_orion", "npc_vega", { seed: 1, durationSec: 30 }), {
+      recordFrames: false,
+    });
+    try {
+      for (const a of sim.athletes) {
+        a.locks |= LIMB_BIT.torso;
+        a.loco = { type: "disabled" };
+      }
+      sim.step();
+      expect(sim.finished).toBe(true);
+      const r = sim.result();
+      expect(r.reason).toBe("simultaneous");
+      expect(r.winner).toBeNull();
+    } finally {
+      sim.free();
+    }
+  });
+
+  it("腕・脚・胴体のロックが射撃・パネル操作・発進を制限する", () => {
+    const sim = new MatchSimulation(npcConfig("npc_orion", "npc_vega", { seed: 1, durationSec: 30 }), {
+      recordFrames: false,
+    });
+    try {
+      const a = sim.athletes[0]!;
+      expect(a.loco.type).toBe("anchored");
+      const target: [number, number, number] = [0, 0, 0];
+      // 健常：利き腕で射撃、両脚で発進
+      expect(a.shootingArm()).toEqual({ limb: a.dominantArm, offHand: false });
+      const full = computeKick(a, target)!;
+      // 利き腕ロック：逆腕で射撃
+      a.locks |= LIMB_BIT[a.dominantArm];
+      expect(a.shootingArm()).toEqual({ limb: a.offArm, offHand: true });
+      // 残りの腕がパネル操作中なら射撃できない
+      a.operating = "A";
+      expect(a.shootingArm()).toBeNull();
+      a.operating = null;
+      // 両腕ロック：射撃もパネル操作もできない
+      a.locks |= LIMB_BIT[a.offArm];
+      expect(a.shootingArm()).toBeNull();
+      expect(a.usableArms).toBe(0);
+      // 片脚ロック：発進速度が落ちる。両脚＋両腕ロックでは発進できない
+      a.locks |= LIMB_BIT.leftLeg;
+      const oneLeg = computeKick(a, target)!;
+      expect(oneLeg.speed).toBeLessThan(full.speed);
+      a.locks |= LIMB_BIT.rightLeg;
+      expect(a.usableLegs).toBe(0);
+      expect(computeKick(a, target)).toBeNull();
+      // 胴体ロック：行動不能
+      a.locks = LIMB_BIT.torso;
+      expect(a.disabled).toBe(true);
+      expect(a.usableArms).toBe(0);
+      expect(a.shootingArm()).toBeNull();
+    } finally {
+      sim.free();
+    }
+  });
+
+  it.each([1, 2, 3])("AIは両腕をロックされた選手で射撃・パネル操作をしない（seed=%i）", async (seed) => {
+    const { result } = await runMatchHeadless(npcConfig("npc_altair", "npc_vega", { seed }));
+    const armLocks = new Map<string, Set<string>>();
+    const bothArmsAt = new Map<string, number>();
+    for (const e of eventsOf(result, "lock")) {
+      if (e.limb !== "leftArm" && e.limb !== "rightArm") continue;
+      const set = armLocks.get(e.targetId) ?? new Set<string>();
+      set.add(e.limb);
+      armLocks.set(e.targetId, set);
+      if (set.size === 2 && !bothArmsAt.has(e.targetId)) bothArmsAt.set(e.targetId, e.tick);
+    }
+    for (const s of eventsOf(result, "shot")) {
+      const t = bothArmsAt.get(s.shooterId);
+      if (t !== undefined) expect(s.tick).toBeLessThanOrEqual(t);
+    }
+    for (const s of eventsOf(result, "activationStarted")) {
+      for (const id of s.operatorIds) {
+        const t = bothArmsAt.get(id);
+        if (t !== undefined) expect(s.tick).toBeLessThanOrEqual(t);
+      }
     }
   });
 });

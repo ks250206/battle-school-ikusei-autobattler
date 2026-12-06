@@ -144,8 +144,8 @@ export function CareerPage({ careerId }: { careerId: string }) {
       />
       <div className="grid gap-4 lg:grid-cols-[19rem_1fr]">
         {/* 状態 */}
-        <div className="space-y-4">
-          <Card>
+        <div className="max-lg:contents lg:space-y-4">
+          <Card className="max-lg:order-1">
             <div className="flex items-center gap-3">
               <AthletePortrait appearance={s.athlete.appearance} size={64} />
               <div>
@@ -187,7 +187,7 @@ export function CareerPage({ careerId }: { careerId: string }) {
               {s.injuryTurns > 0 && <Badge color="rose">負傷中（残り{s.injuryTurns}ターン・練習効率低下）</Badge>}
             </div>
           </Card>
-          <Card title="経験点">
+          <Card title="経験点" className="max-lg:order-3">
             <div className="grid grid-cols-2 gap-2 text-sm" data-testid="career-exp">
               {EXP_TYPES.map((t) => (
                 <div key={t} className="flex justify-between rounded bg-slate-800/70 px-2 py-1">
@@ -197,7 +197,7 @@ export function CareerPage({ careerId }: { careerId: string }) {
               ))}
             </div>
           </Card>
-          <Card title="仲間・教官">
+          <Card title="仲間・教官" className="max-lg:order-3">
             <ul className="space-y-2 text-sm">
               {CAREER_NPCS.map((n) => (
                 <li key={n.id}>
@@ -214,7 +214,7 @@ export function CareerPage({ careerId }: { careerId: string }) {
           </Card>
         </div>
 
-        <div className="space-y-4">
+        <div className="space-y-4 max-lg:order-2">
           {messages.length > 0 && (
             <Card className="border-sky-700/60" title="出来事">
               <ul className="space-y-0.5 text-sm text-sky-100" data-testid="career-messages">

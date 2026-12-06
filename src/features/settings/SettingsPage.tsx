@@ -94,8 +94,8 @@ export function SettingsPage() {
               value={r.quality}
               onChange={(v) => setRender("quality", v)}
               options={[
-                { value: "high", label: "高（アンチエイリアス・影）" },
-                { value: "low", label: "低（軽量）" },
+                { value: "high", label: "高（アンチエイリアス・高DPI解像度）" },
+                { value: "low", label: "低（軽量：アンチエイリアスなし・等倍解像度）" },
               ]}
             />
             <Slider

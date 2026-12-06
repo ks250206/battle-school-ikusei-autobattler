@@ -57,6 +57,12 @@ export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
   cameraSensitivity: 1,
 };
 
+/** 描画解像度：低品質では高DPI画面でも等倍に抑える。 */
+function pixelRatioFor(options: RenderOptions): number {
+  const dpr = typeof window === "undefined" ? 1 : window.devicePixelRatio || 1;
+  return Math.min(options.quality === "high" ? 2 : 1, dpr) * options.resolutionScale;
+}
+
 export type FrameSource = Readonly<{
   frames(): Int16Array;
   frameCount(): number;
@@ -162,7 +168,7 @@ export class MatchRenderer {
       antialias: options.quality === "high",
       powerPreference: "high-performance",
     });
-    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1) * options.resolutionScale);
+    this.renderer.setPixelRatio(pixelRatioFor(options));
     this.renderer.setClearColor(0x020617, 1);
     this.renderer.domElement.style.display = "block";
     this.renderer.domElement.style.width = "100%";
@@ -470,8 +476,8 @@ export class MatchRenderer {
     this.controls.enableDamping = !options.reduceMotion;
     this.controls.rotateSpeed = 0.6 * options.cameraSensitivity;
     this.controls.zoomSpeed = 0.8 * options.cameraSensitivity;
-    if (prev.resolutionScale !== options.resolutionScale) {
-      this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1) * options.resolutionScale);
+    if (prev.resolutionScale !== options.resolutionScale || prev.quality !== options.quality) {
+      this.renderer.setPixelRatio(pixelRatioFor(options));
       this.resize();
     }
   }

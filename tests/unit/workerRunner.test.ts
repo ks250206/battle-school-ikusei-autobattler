@@ -112,4 +112,35 @@ describe("WorkerMatchRunner", () => {
     expect(runner.state).toBe("idle");
     runner.dispose();
   });
+
+  it("中断すると以降のメッセージを送らず、結果も返さない", async () => {
+    const cfg = npcConfig("npc_orion", "npc_vega", { seed: 2, durationSec: 60 });
+    const sched = new FakeScheduler();
+    const { messages, post } = collect();
+    const runner = new WorkerMatchRunner(post, sched);
+    await runner.handle({ type: "INIT", matchId: cfg.matchId, config: cfg });
+    await runner.handle({ type: "RUN_FAST", matchId: cfg.matchId });
+    sched.run(1); // 最初の高速チャンクだけ実行
+    expect(messages.some((m) => m.type === "PROGRESS")).toBe(true);
+    await runner.handle({ type: "CANCEL", matchId: cfg.matchId });
+    const count = messages.length;
+    sched.run();
+    expect(messages.length).toBe(count);
+    expect(messages.some((m) => m.type === "RESULT")).toBe(false);
+    expect(runner.state).toBe("idle");
+  });
+
+  it("初期化に失敗するとERRORを返し、試合IDを添える", async () => {
+    const cfg = npcConfig("npc_orion", "npc_vega", { seed: 2, durationSec: 10 });
+    const broken = { ...cfg, mapId: "no_such_map" };
+    const sched = new FakeScheduler();
+    const { messages, post } = collect();
+    const runner = new WorkerMatchRunner(post, sched);
+    await runner.handle({ type: "INIT", matchId: cfg.matchId, config: broken });
+    const err = messages.find((m) => m.type === "ERROR");
+    expect(err).toBeDefined();
+    expect(err?.matchId).toBe(cfg.matchId);
+    expect(messages.some((m) => m.type === "READY")).toBe(false);
+    runner.dispose();
+  });
 });
