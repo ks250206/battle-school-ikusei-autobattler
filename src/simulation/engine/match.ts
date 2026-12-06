@@ -51,7 +51,7 @@ import {
   type TeamRuntime,
 } from "./state";
 
-export const SIM_VERSION = "0.1.0";
+export const SIM_VERSION = "0.2.0";
 
 /** 試合内での選手キー（ミラー対戦でも一意）。 */
 export function matchAthleteKey(team: TeamId, athleteId: string): string {
@@ -69,10 +69,12 @@ const AIM_FACING_TOLERANCE = 15 * DEG;
 /** 追従誤差の係数（秒）：角速度(度/秒) × この値 = 追加の照準誤差(度) */
 const TRACKING_SEC = 0.07;
 /** アンカーで1秒以上静止した射手の照準誤差倍率 */
-const BRACED_AIM_MULT = 0.85;
+const BRACED_AIM_MULT = 0.9;
 /** 照準収束：連続射撃1回ごとの誤差縮小率と上限回数 */
-const ZERO_IN_STEP = 0.15;
+const ZERO_IN_STEP = 0.08;
 const ZERO_IN_MAX_STEPS = 3;
+/** パネル操作中の腕をロックされたとき、逆の腕で掴み直すまでの時間（秒） */
+const REGRIP_SEC = 1;
 
 export type SimOptions = Readonly<{
   /** リプレイ用スナップショットを記録するか */
@@ -168,6 +170,7 @@ export class MatchSimulation implements SimContext {
         gateOpens: 0,
         reassignments: 0,
         alert: false,
+        gateUnderAttack: false,
         presence: new Float64Array(VOXEL_COUNT),
       };
       this.gates[teamId] = {
@@ -301,7 +304,10 @@ export class MatchSimulation implements SimContext {
       if (a.cooldownTicks > 0) a.cooldownTicks--;
 
       // パネル操作の意図（接触圏・相対速度・腕の検証は updateGates で行う）
-      a.operating = a.wantsOperate && a.loco.type === "anchored" && a.usableArms > 0 ? a.wantsOperate : null;
+      a.operating =
+        a.wantsOperate && a.loco.type === "anchored" && a.usableArms > 0 && this.tick >= a.regripTick
+          ? a.wantsOperate
+          : null;
 
       // キック
       if (a.pendingKick && a.loco.type === "anchored") {
@@ -488,7 +494,13 @@ export class MatchSimulation implements SimContext {
       const bit = LIMB_BIT[l.limb];
       if ((t.locks & bit) !== 0) continue; // ロック済み部位は追加効果なし
       const wasDisabled = t.disabled;
+      const panelArm = t.operating ? t.panelArm() : null;
       t.locks |= bit;
+      // 操作中の腕がロックされると操作が途切れる（起動進捗はリセットされる）
+      if (panelArm === l.limb) {
+        t.operating = null;
+        t.regripTick = this.tick + secToTicks(REGRIP_SEC);
+      }
       if (wasDisabled) continue;
       const shooter = this.athletes[l.shooter]!;
       shooter.counters.firstLocks++;

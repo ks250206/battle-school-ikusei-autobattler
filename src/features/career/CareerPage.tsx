@@ -465,7 +465,7 @@ function GrowthPanel({
   const closed = s.phase === "graduation" || s.phase === "registered";
   return (
     <div className="space-y-4">
-      <Card title="能力（1ポイントの必要経験点 = 3 + 現在値÷15）">
+      <Card title="能力（1ポイントの必要経験点 = 3 + 現在値÷15、60以上は +（現在値−60）÷5）">
         <div className="space-y-2">
           {STAT_KEYS.map((k) => {
             const type = STAT_EXP_TYPE[k];

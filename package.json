@@ -12,7 +12,8 @@
     "check": "vp check",
     "test": "vp test",
     "test:e2e": "playwright test",
-    "balance": "vpx scripts/balance.ts"
+    "balance": "vpx scripts/balance.ts",
+    "balance:suite": "vpx scripts/balanceSuite.ts"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

@@ -6,13 +6,18 @@ export type BodyFrame = Readonly<{ center: Vec3; facing: Vec3; up: Vec3 }>;
 
 type Capsule = Readonly<{ limb: Limb; a: MutVec3; b: MutVec3; radius: number }>;
 
+/**
+ * 部位の大きさ。胴体ロックは即座に行動不能になるため、胴体が当たりやすすぎると
+ * 段階的な機能低下が起きずに撃ち合いだけで決着する。バランス計測（scripts/balanceSuite.ts）で
+ * ロックの内訳が胴体3〜4割程度になるよう調整している。
+ */
 export const HITBOX = {
-  torsoHalf: 0.22,
-  torsoRadius: 0.2,
-  headOffset: 0.5,
-  headRadius: 0.12,
-  armRadius: 0.1,
-  legRadius: 0.12,
+  torsoHalf: 0.2,
+  torsoRadius: 0.17,
+  headOffset: 0.48,
+  headRadius: 0.11,
+  armRadius: 0.115,
+  legRadius: 0.135,
 } as const;
 
 /** 部位カプセルを世界座標で返す。 */

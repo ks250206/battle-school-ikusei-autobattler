@@ -3,21 +3,30 @@ import { EXP_TYPES, type ExpPoints, type ExpType, type SkillDef } from "../athle
 import { STAT_MAX, type StatKey } from "../athlete/stats";
 import type { CareerState } from "./types";
 
-/** 能力ごとに必要な経験点タイプ。 */
+/**
+ * 能力ごとに必要な経験点タイプ。各タイプに2能力ずつ割り当てる
+ * （技術経験点の使い道が射撃精度だけだと、射撃精度ばかりが上限まで伸びてしまうため）。
+ */
 export const STAT_EXP_TYPE: Readonly<Record<StatKey, ExpType>> = {
   aim: "technique",
   spatial: "tactics",
   movement: "physical",
-  reaction: "physical",
+  reaction: "technique",
   tactics: "tactics",
   leadership: "mental",
   stamina: "physical",
   mental: "mental",
 };
 
-/** 能力1ポイントの必要経験点 = 3 + floor(現在値 / 15) */
+/** 高水準補正が始まる能力値 */
+export const STAT_COST_SOFT_CAP = 60;
+
+/**
+ * 能力1ポイントの必要経験点 = 3 + floor(現在値 / 15) + 高水準補正 floor((現在値 - 60) / 5)（60以上）。
+ * 照準誤差などは能力値に対して効果が大きいため、高水準ほど伸ばしにくくして一点特化の偏りを抑える。
+ */
 export function statCost(current: number): number {
-  return 3 + Math.floor(current / 15);
+  return 3 + Math.floor(current / 15) + Math.max(0, Math.floor((current - STAT_COST_SOFT_CAP) / 5));
 }
 
 export type PurchaseCheck = { ok: true } | { ok: false; reason: string };

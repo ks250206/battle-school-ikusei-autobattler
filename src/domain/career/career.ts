@@ -481,12 +481,17 @@ export function registeredAthleteId(state: CareerState): string {
   return `grad_${state.id}`;
 }
 
+/**
+ * 卒業ランク。ランク点 = 総合 + 評価/10 + 特殊能力数×1.5。
+ * 計測（scripts/balanceSuite.ts career）では、計画的な育成で平均75前後（A/B境界）、
+ * 休養・交流中心で70前後（B）になるように閾値を置いている。
+ */
 export function graduationRank(state: CareerState): string {
   const score = overallRating(state.athlete.stats) + state.evaluation / 10 + state.athlete.skillIds.length * 1.5;
-  if (score >= 88) return "S";
-  if (score >= 78) return "A";
-  if (score >= 68) return "B";
-  if (score >= 58) return "C";
+  if (score >= 84) return "S";
+  if (score >= 75) return "A";
+  if (score >= 66) return "B";
+  if (score >= 57) return "C";
   return "D";
 }
 
