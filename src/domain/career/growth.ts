@@ -1,6 +1,6 @@
 import { SKILL_CATALOG } from "../../data/skills";
 import { EXP_TYPES, type ExpPoints, type ExpType, type SkillDef } from "../athlete/skills";
-import { STAT_MAX, type StatKey } from "../athlete/stats";
+import { STAT_KEYS, STAT_MAX, type StatKey } from "../athlete/stats";
 import type { CareerState } from "./types";
 
 /**
@@ -73,4 +73,11 @@ export function addExp(exp: ExpPoints, delta: Partial<Record<ExpType, number>>, 
   const out = { ...exp } as Record<ExpType, number>;
   for (const t of EXP_TYPES) out[t] = Math.max(0, Math.round(out[t] + (delta[t] ?? 0) * mult));
   return out;
+}
+
+/** 今の経験点で購入できる能力・特殊能力があるか（卒業登録前の使い残し確認用）。 */
+export function hasAffordablePurchase(state: CareerState): boolean {
+  if (STAT_KEYS.some((k) => canBuyStat(state, k).ok)) return true;
+  for (const id of SKILL_CATALOG.keys()) if (canBuySkill(state, id).ok) return true;
+  return false;
 }

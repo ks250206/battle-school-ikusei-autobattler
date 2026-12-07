@@ -110,6 +110,20 @@ describe("育成モード", () => {
     expect(athlete.profile.matchRecord?.wins).toBeGreaterThan(0);
   });
 
+  it("36ターン終了後も登録前なら残りの経験点を使え、登録後は使えない", () => {
+    const { state } = autoplay(43);
+    expect(state.phase).toBe("graduation");
+    let s: CareerState = { ...state, exp: { technique: 200, physical: 200, tactics: 200, mental: 200 } };
+    const before = s.athlete.stats.aim;
+    s = apply(s, { type: "buyStat", stat: "aim" });
+    expect(s.athlete.stats.aim).toBe(before + 1);
+    expect(s.phase).toBe("graduation");
+    const graduated = apply(s, { type: "graduate" });
+    const denied = applyCareerCommand(graduated, { type: "buyStat", stat: "aim" }, { now: NOW });
+    expect(denied.ok).toBe(false);
+    expect(toRegisteredAthlete(graduated, NOW).stats.aim).toBe(before + 1);
+  });
+
   it("同じシード・同じ選択なら同じ結果になる", () => {
     const a = autoplay(7).state;
     const b = autoplay(7).state;
