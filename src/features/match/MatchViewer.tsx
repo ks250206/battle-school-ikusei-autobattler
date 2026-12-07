@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { settingsStore, updateSettings } from "../../app/settings";
 import { useStore } from "../../app/store";
+import { setViewerBgm } from "../../audio/bgm";
 import { soundEngine } from "../../audio/soundEngine";
 import { SchoolEmblem } from "../../components/NpcPortrait";
 import { Button, cx, TeamMark, Toggle } from "../../components/ui";
@@ -115,11 +116,11 @@ export function MatchViewer({ source, onShowResult, onFastForward, initialSpeed 
     return () => window.clearTimeout(id);
   }, [showVsIntro]);
 
-  // 試合BGM開始＆離脱時停止
+  // 試合BGM開始＆離脱時解除（親のルートBGMより常に優先）
   useEffect(() => {
-    soundEngine.setBgm("match");
+    setViewerBgm("match");
     return () => {
-      soundEngine.setBgm("none");
+      setViewerBgm(null);
     };
   }, []);
 
@@ -257,7 +258,7 @@ export function MatchViewer({ source, onShowResult, onFastForward, initialSpeed 
           const climax = interp.gates.blue.open > 0 || interp.gates.red.open > 0;
           if (climax !== lastClimax) {
             lastClimax = climax;
-            soundEngine.setBgm(climax ? "matchClimax" : "match");
+            setViewerBgm(climax ? "matchClimax" : "match");
           }
 
           setHud({

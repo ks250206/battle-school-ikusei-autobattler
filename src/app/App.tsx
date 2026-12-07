@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode, useEffect } from "react";
+import { setRouteBgm } from "../audio/bgm";
 import { soundEngine } from "../audio/soundEngine";
 import { cx } from "../components/ui";
 import { CareerListPage } from "../features/career/CareerListPage";
@@ -85,10 +86,9 @@ export function App() {
     };
   }, []);
   const top = route.segments[0] ?? "";
-  // 画面に応じたBGM切替（試合観戦中はマウントされた MatchViewer 側が match BGM を開始する）
+  // 画面に応じたBGM切替（観戦ビューがマウント中は setViewerBgm 側が常に優先される）
   useEffect(() => {
-    if (top === "career" || top === "") soundEngine.setBgm("academy");
-    else soundEngine.setBgm("none");
+    setRouteBgm(top === "career" || top === "" ? "academy" : "none");
   }, [top]);
   const toggleMute = () => {
     soundEngine.unlock();
