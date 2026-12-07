@@ -1,6 +1,7 @@
 import type { IDBPDatabase } from "idb";
 import { NPC_ATHLETES, NPC_TEAMS } from "../data/npcTeams";
 import type { Athlete } from "../domain/athlete/types";
+import { normalizeCareer } from "../domain/career/career";
 import type { CareerState } from "../domain/career/types";
 import type { LeagueSeason } from "../domain/team/league";
 import type { TeamDefinition } from "../domain/team/types";
@@ -77,11 +78,12 @@ export class Repository {
   // ---- 育成 ----
   async listCareers(): Promise<CareerState[]> {
     const db = await this.getDB();
-    const all = await db.getAll("careers");
+    const all = (await db.getAll("careers")).map(normalizeCareer);
     return all.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
   async getCareer(id: string): Promise<CareerState | undefined> {
-    return (await this.getDB()).get("careers", id);
+    const raw = await (await this.getDB()).get("careers", id);
+    return raw ? normalizeCareer(raw) : undefined;
   }
   async saveCareer(c: CareerState): Promise<void> {
     await wrap(

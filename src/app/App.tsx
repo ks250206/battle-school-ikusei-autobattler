@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode, useEffect } from "react";
+import { soundEngine } from "../audio/soundEngine";
 import { cx } from "../components/ui";
 import { CareerListPage } from "../features/career/CareerListPage";
 import { CareerPage } from "../features/career/CareerPage";
@@ -16,6 +17,7 @@ import { SettingsPage } from "../features/settings/SettingsPage";
 import { TeamEditorPage } from "../features/team/TeamEditorPage";
 import { TeamListPage } from "../features/team/TeamListPage";
 import { type Route, useRoute } from "./router";
+import { settingsStore, updateSettings } from "./settings";
 import { useStore } from "./store";
 import { toastStore } from "./toast";
 
@@ -69,10 +71,29 @@ function renderRoute(route: Route): ReactNode {
 
 export function App() {
   const route = useRoute();
+  const settings = useStore(settingsStore);
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [route.path]);
+  useEffect(() => {
+    const unlock = () => soundEngine.unlock();
+    window.addEventListener("pointerdown", unlock, { passive: true });
+    window.addEventListener("keydown", unlock, { passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+    };
+  }, []);
   const top = route.segments[0] ?? "";
+  // 画面に応じたBGM切替（試合観戦中はマウントされた MatchViewer 側が match BGM を開始する）
+  useEffect(() => {
+    if (top === "career" || top === "") soundEngine.setBgm("academy");
+    else soundEngine.setBgm("none");
+  }, [top]);
+  const toggleMute = () => {
+    soundEngine.unlock();
+    void updateSettings((s) => ({ ...s, sound: { ...s.sound, muted: !s.sound.muted } }));
+  };
   return (
     <div className="flex min-h-full flex-col">
       <a
@@ -99,6 +120,15 @@ export function App() {
               {n.label}
             </a>
           ))}
+          <button
+            type="button"
+            onClick={toggleMute}
+            aria-label={settings.sound.muted ? "サウンドをオンにする" : "サウンドをミュートする"}
+            title={settings.sound.muted ? "サウンド：OFF" : "サウンド：ON"}
+            className="ml-auto shrink-0 rounded-md border border-slate-700/80 bg-slate-900 px-2.5 py-1 text-xs font-semibold text-slate-200 hover:border-sky-500 hover:text-white"
+          >
+            {settings.sound.muted ? "🔇 ミュート" : "🔊 音声ON"}
+          </button>
         </nav>
       </header>
       <main id="main" className="mx-auto w-full max-w-7xl flex-1 px-3 py-4 md:px-5">

@@ -28,11 +28,157 @@ body {
   outline-offset: 2px;
 }
 
+/* ---- 演出アニメーション ---- */
+@keyframes zga-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes zga-float-exp {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.92);
+  }
+  18% {
+    opacity: 1;
+    transform: translateY(0) scale(1.04);
+  }
+  80% {
+    opacity: 1;
+    transform: translateY(-10px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-20px) scale(0.96);
+  }
+}
+
+@keyframes zga-banner-in {
+  0% {
+    opacity: 0;
+    transform: translateY(-14px) scale(0.94);
+  }
+  16% {
+    opacity: 1;
+    transform: translateY(0) scale(1.02);
+  }
+  26% {
+    transform: translateY(0) scale(1);
+  }
+  86% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+}
+
+@keyframes zga-great-flash {
+  0% {
+    opacity: 0;
+    transform: scale(0.86);
+    box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.7);
+  }
+  30% {
+    opacity: 1;
+    transform: scale(1.02);
+    box-shadow: 0 0 28px 4px rgba(250, 204, 21, 0.45);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    box-shadow: 0 0 12px 0 rgba(250, 204, 21, 0.15);
+  }
+}
+
+@keyframes zga-calendar-tick {
+  0% {
+    opacity: 0.35;
+    transform: translateY(-6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes zga-vs-reveal {
+  0% {
+    opacity: 0;
+    transform: scale(1.06);
+  }
+  18% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  82% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+
+@keyframes zga-pulse-ring {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(56, 189, 248, 0);
+  }
+}
+
+.anim-fade-up {
+  animation: zga-fade-up 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-float-exp {
+  animation: zga-float-exp 1.8s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-banner-in {
+  animation: zga-banner-in 2.8s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-great-flash {
+  animation: zga-great-flash 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-calendar-tick {
+  animation: zga-calendar-tick 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-vs-reveal {
+  animation: zga-vs-reveal 2.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-pulse-ring {
+  animation: zga-pulse-ring 2s ease-in-out infinite;
+}
+
 .reduce-motion *,
 .reduce-motion *::before,
 .reduce-motion *::after {
   animation-duration: 0s !important;
   transition-duration: 0s !important;
+}
+
+.reduce-motion .anim-banner-in,
+.reduce-motion .anim-vs-reveal {
+  animation: none !important;
+  opacity: 1 !important;
+  transform: none !important;
 }
 
 input[type="range"] {

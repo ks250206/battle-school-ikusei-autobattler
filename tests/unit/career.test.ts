@@ -1,12 +1,21 @@
 import { describe, expect, it } from "vite-plus/test";
 import { CAREER_EVENTS } from "../../src/data/careerEvents";
+import { CAREER_NPCS } from "../../src/data/careerNpcs";
 import { SKILLS } from "../../src/data/skills";
 import { EXP_TYPES } from "../../src/domain/athlete/skills";
 import { STAT_KEYS, statTotal } from "../../src/domain/athlete/stats";
-import { applyCareerCommand, createCareer, toRegisteredAthlete } from "../../src/domain/career/career";
-import { MATCH_TURNS } from "../../src/domain/career/calendar";
+import {
+  applyCareerCommand,
+  buildGraduationEpilogue,
+  buildPreMatchBriefing,
+  computeEpithet,
+  createCareer,
+  normalizeCareer,
+  toRegisteredAthlete,
+} from "../../src/domain/career/career";
+import { FINAL_TURN, MATCH_TURNS } from "../../src/domain/career/calendar";
 import { buildCareerMatch, careerOutcomeFromResult } from "../../src/domain/career/careerMatch";
-import { choiceAvailable } from "../../src/domain/career/events";
+import { choiceAvailable, conditionMet } from "../../src/domain/career/events";
 import { canBuySkill, statCost } from "../../src/domain/career/growth";
 import { ACTIONS } from "../../src/domain/career/training";
 import type { CareerCommand, CareerState } from "../../src/domain/career/types";
@@ -221,5 +230,154 @@ describe("育成モード", () => {
     const next = apply(s, { type: "completeMatch", matchId: outcome.matchId, result: outcome });
     expect(next.turn).toBe(1);
     expect(next.matches).toHaveLength(1);
+  });
+
+  it("50件以上のマルチビートエピソードと6人のNPCが整合している", () => {
+    expect(CAREER_NPCS.length).toBeGreaterThanOrEqual(6);
+    expect(CAREER_EVENTS.length).toBeGreaterThanOrEqual(50);
+    const multiBeatCount = CAREER_EVENTS.filter((e) => (e.beats?.length ?? 0) >= 2).length;
+    expect(multiBeatCount).toBeGreaterThanOrEqual(45);
+    const npcIds = new Set(CAREER_NPCS.map((n) => n.id));
+    for (const e of CAREER_EVENTS) {
+      if (e.speaker) expect(npcIds.has(e.speaker)).toBe(true);
+      if (e.beats) {
+        expect(e.beats.length).toBeGreaterThan(0);
+        for (const b of e.beats) {
+          if (b.speaker && b.speaker !== "player") expect(npcIds.has(b.speaker)).toBe(true);
+          expect(b.text.length).toBeGreaterThan(0);
+        }
+      }
+    }
+  });
+
+  it("最終大会の編成にライバルのレオン・ヴァイスが登場し、試合前ブリーフィングと卒業エピローグを生成できる", () => {
+    const { state } = autoplay(77);
+    const withPromise: CareerState = {
+      ...state,
+      turn: FINAL_TURN,
+      flags: [...state.flags, "leonPromise"],
+    };
+    const finalMatch = {
+      matchId: "career_test_final",
+      turn: FINAL_TURN,
+      label: "3年目 12月 最終大会",
+      opponentName: "最終大会決勝・選抜連合",
+      opponentShort: "ALL",
+      opponentLevel: 55,
+      mapId: "lattice",
+      seed: 123,
+      final: true,
+    };
+    const setup = buildCareerMatch(withPromise, finalMatch, SIM_VERSION);
+    expect(setup.config.teams.red.members.some((m) => m.athlete.name === "レオン・ヴァイス")).toBe(true);
+    const briefing = buildPreMatchBriefing(withPromise, finalMatch);
+    expect(briefing.beats.some((b) => b.speaker === "leon")).toBe(true);
+    const epilogue = buildGraduationEpilogue(state);
+    expect(epilogue.epithet).toBe(computeEpithet(state));
+    expect(epilogue.farewellQuote.length).toBeGreaterThan(0);
+    expect(toRegisteredAthlete(state, NOW).profile.epithet).toBe(epilogue.epithet);
+  });
+
+  it("tacticsClubや試合結果・役割条件が正しく評価される", () => {
+    const base = newCareer(11);
+    const souHolo = CAREER_EVENTS.find((e) => e.id === "souHoloSim")!;
+    expect(conditionMet({ ...base, turn: 8 }, souHolo.condition, { lastAction: null, lastNpc: null })).toBe(false);
+    expect(
+      conditionMet({ ...base, turn: 8, flags: ["tacticsClub"] }, souHolo.condition, {
+        lastAction: null,
+        lastNpc: null,
+      }),
+    ).toBe(true);
+
+    const firstWin = CAREER_EVENTS.find((e) => e.id === "matchFirstWin")!;
+    const afterWin: CareerState = {
+      ...base,
+      turn: 5,
+      matches: [
+        {
+          turn: 4,
+          matchId: "m1",
+          label: "夏季対抗戦",
+          opponentName: "ルナ工科学院",
+          outcome: "win",
+          reason: "gate",
+          hits: 3,
+          firstLocks: 2,
+          gateInvolvement: 1,
+          disabled: false,
+          expGained: { technique: 10, physical: 10, tactics: 10, mental: 10 },
+          evaluationGained: 10,
+        },
+      ],
+    };
+    expect(conditionMet(afterWin, firstWin.condition, { lastAction: null, lastNpc: null })).toBe(true);
+  });
+
+  it("旧セーブデータの正規化と最終大会の勝・分・敗の分岐が正しく動く", () => {
+    const base = newCareer(21);
+    const legacy: CareerState = {
+      ...base,
+      turn: 33,
+      friendship: { kirishima: 0, mina: 50, sou: 40, leon: 30 },
+      flags: [],
+      matches: [
+        {
+          turn: FINAL_TURN,
+          matchId: "legacy_final",
+          label: "3年目 12月 最終大会",
+          opponentName: "最終大会決勝・選抜連合",
+          outcome: "win",
+          reason: "gate",
+          hits: 4,
+          firstLocks: 2,
+          gateInvolvement: 1,
+          disabled: false,
+          expGained: { technique: 20, physical: 15, tactics: 15, mental: 15 },
+          evaluationGained: 20,
+        },
+      ],
+    };
+    const norm = normalizeCareer(legacy);
+    expect(norm.friendship.kirishima).toBe(0); // 保存済みの0は維持
+    expect(norm.friendship.ren).toBe(15); // 欠落していた新NPCは初期値で補完
+    expect(norm.friendship.haruka).toBe(15);
+    expect(norm.flags).toContain("finalChampion");
+    expect(computeEpithet(norm)).toMatch(/王者|覇者|頂/);
+
+    // 最終大会引き分けは finalDraw を付与し finalAftermathDraw が成立する
+    const drawState: CareerState = {
+      ...base,
+      turn: FINAL_TURN,
+      phase: "match",
+      pendingMatch: {
+        matchId: "draw_final",
+        turn: FINAL_TURN,
+        label: "最終大会",
+        opponentName: "最終大会決勝・選抜連合",
+        opponentShort: "ALL",
+        opponentLevel: 55,
+        mapId: "lattice",
+        seed: 9,
+        final: true,
+      },
+    };
+    const afterDraw = apply(drawState, {
+      type: "completeMatch",
+      matchId: "draw_final",
+      result: {
+        matchId: "draw_final",
+        outcome: "draw",
+        reason: "timeout",
+        hits: 2,
+        firstLocks: 1,
+        gateInvolvement: 0,
+        disabled: false,
+        panelSec: 1,
+      },
+    });
+    expect(afterDraw.flags).toContain("finalDraw");
+    expect(afterDraw.flags).not.toContain("finalRunnerUp");
+    const drawEvent = CAREER_EVENTS.find((e) => e.id === "finalAftermathDraw")!;
+    expect(conditionMet(afterDraw, drawEvent.condition, { lastAction: null, lastNpc: null })).toBe(true);
   });
 });

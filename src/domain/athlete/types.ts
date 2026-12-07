@@ -68,6 +68,7 @@ export type Athlete = Readonly<{
   /** 育成の要約（卒業時の評価など）。 */
   profile: Readonly<{
     graduationRank?: string;
+    epithet?: string;
     evaluation?: number;
     matchRecord?: Readonly<{ wins: number; draws: number; losses: number }>;
     note?: string;

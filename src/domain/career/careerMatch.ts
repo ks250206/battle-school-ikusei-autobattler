@@ -1,4 +1,4 @@
-import { CAREER_NPCS } from "../../data/careerNpcs";
+import { CAREER_NPCS, rivalSchoolByName } from "../../data/careerNpcs";
 import { Rng } from "../../shared/rng";
 import { generateNpcAthlete } from "../athlete/generate";
 import type { Aptitude, Athlete, Role } from "../athlete/types";
@@ -52,6 +52,15 @@ const RIVAL_TACTICS: readonly Partial<Tactics>[] = [
   },
 ];
 
+/** 定期試合のターンに対応する相手チームの戦術設定。 */
+export function rivalTacticsForTurn(turn: number): Tactics {
+  const index = Math.max(0, MATCH_TURNS.indexOf(turn));
+  return {
+    ...DEFAULT_TACTICS,
+    ...RIVAL_TACTICS[index % RIVAL_TACTICS.length]!,
+  };
+}
+
 export type CareerMatchSetup = Readonly<{
   config: MatchConfig;
   athletes: readonly Athlete[];
@@ -68,6 +77,9 @@ export function buildCareerMatch(state: CareerState, pm: PendingCareerMatch, sim
   for (const npc of CAREER_NPCS.filter((n) => n.teammate)) {
     // 友情が高いほど同期も成長している
     const bonus = Math.round(((state.friendship[npc.id] ?? 0) - 30) / 10);
+    const skills: string[] = [];
+    if (npc.id === "mina" && state.athlete.skillIds.includes("synergy")) skills.push("synergy");
+    if (npc.id === "sou" && state.flags.includes("tacticsClub") && index >= 4) skills.push("think3d");
     mates.push(
       generateNpcAthlete(rng, {
         id: `mate_${npc.id}`,
@@ -75,7 +87,7 @@ export function buildCareerMatch(state: CareerState, pm: PendingCareerMatch, sim
         aptitude: npc.aptitude,
         level: level + bonus,
         role: npc.role,
-        skills: npc.id === "mina" && state.athlete.skillIds.includes("synergy") ? ["synergy"] : [],
+        skills,
       }),
     );
   }
@@ -98,26 +110,39 @@ export function buildCareerMatch(state: CareerState, pm: PendingCareerMatch, sim
     updatedAt: state.updatedAt,
   };
 
+  const school = rivalSchoolByName(pm.opponentName);
   const rivalRng = Rng.fromLabel(state.seed, `career:rival:${pm.turn}`);
-  const rivals = RIVAL_ROSTER.map(([apt, role], k) =>
-    generateNpcAthlete(rivalRng, {
+  const rivals = RIVAL_ROSTER.map(([apt, role], k) => {
+    // 最終大会ではライバル「レオン・ヴァイス」が敵エースアタッカーとして登場（約束の回収）
+    if (pm.final && k === 2) {
+      const leonBoost = state.flags.includes("leonPromise") ? 5 : 3;
+      return generateNpcAthlete(rivalRng, {
+        id: `rival_leon_${pm.turn}`,
+        name: "レオン・ヴァイス",
+        aptitude: "marksman",
+        level: pm.opponentLevel + leonBoost,
+        role: "attacker",
+        skills: ["precisionShot", "quickDraw"],
+      });
+    }
+    // 通常の対抗校ではスロット2に各校エース名を反映
+    const aceName = !pm.final && k === 2 ? school?.aceName : undefined;
+    return generateNpcAthlete(rivalRng, {
       id: `rival_${pm.turn}_${k + 1}`,
+      name: aceName,
       aptitude: apt,
-      level: pm.opponentLevel,
+      level: aceName ? pm.opponentLevel + 2 : pm.opponentLevel,
       role,
       skills: pm.final && k === 7 ? ["tacticalInnovation"] : [],
-    }),
-  );
+    });
+  });
   const rivalTeam: TeamDefinition = {
     id: `rival_${pm.turn}`,
     name: pm.opponentName,
     short: pm.opponentShort,
     members: rivals.map((a, slot) => ({ athleteId: a.id, role: a.preferredRole, slot })),
-    captainId: rivals[7]!.id,
-    tactics: {
-      ...DEFAULT_TACTICS,
-      ...RIVAL_TACTICS[index % RIVAL_TACTICS.length]!,
-    },
+    captainId: pm.final ? rivals[2]!.id : rivals[7]!.id,
+    tactics: rivalTacticsForTurn(pm.turn),
     origin: "npc",
     updatedAt: state.updatedAt,
   };

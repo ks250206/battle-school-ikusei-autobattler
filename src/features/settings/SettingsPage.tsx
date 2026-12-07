@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { settingsStore, updateSettings } from "../../app/settings";
 import { useStore } from "../../app/store";
 import { reportError, toast } from "../../app/toast";
+import { type SoundSettings, soundEngine } from "../../audio/soundEngine";
 import { Button, Card, PageHeader, Select, Slider, Toggle } from "../../components/ui";
 import type { RenderOptions } from "../../rendering/matchRenderer";
 import { SPEED_OPTIONS } from "../../simulation/worker/protocol";
@@ -19,6 +20,13 @@ export function SettingsPage() {
     void updateSettings((s) => ({ ...s, render: { ...s.render, [k]: v } })).catch((e: unknown) =>
       reportError(e, "設定を保存できません"),
     );
+
+  const setSound = <K extends keyof SoundSettings>(k: K, v: SoundSettings[K]) => {
+    soundEngine.unlock();
+    void updateSettings((s) => ({ ...s, sound: { ...s.sound, [k]: v } })).catch((e: unknown) =>
+      reportError(e, "設定を保存できません"),
+    );
+  };
 
   const exportData = async () => {
     setBusy(true);
@@ -87,6 +95,7 @@ export function SettingsPage() {
                 onChange={(v) => setRender("showTrajectory", v)}
               />
               <Toggle label="選手ラベル" checked={r.showLabels} onChange={(v) => setRender("showLabels", v)} />
+              <Toggle label="ブルーム発光" checked={r.bloom !== false} onChange={(v) => setRender("bloom", v)} />
               <Toggle label="演出を減らす" checked={r.reduceMotion} onChange={(v) => setRender("reduceMotion", v)} />
             </div>
             <Select
@@ -143,6 +152,58 @@ export function SettingsPage() {
               観戦中のショートカット：Space＝一時停止、←/→＝5秒シーク、1〜4＝速度、C＝カメラ切替。保存できるリプレイは最大
               {REPLAY_LIMIT}件（古いものから削除）。
             </p>
+          </div>
+        </Card>
+        <Card title="サウンド（Web Audio シンセ）">
+          <div className="space-y-3">
+            <Toggle label="すべてミュート" checked={settings.sound.muted} onChange={(v) => setSound("muted", v)} />
+            <Slider
+              label="マスター音量"
+              value={settings.sound.masterVolume}
+              min={0}
+              max={1}
+              step={0.05}
+              onChange={(v) => setSound("masterVolume", v)}
+              format={(v) => `${Math.round(v * 100)}%`}
+            />
+            <Slider
+              label="効果音（SE）"
+              value={settings.sound.sfxVolume}
+              min={0}
+              max={1}
+              step={0.05}
+              onChange={(v) => setSound("sfxVolume", v)}
+              format={(v) => `${Math.round(v * 100)}%`}
+            />
+            <Slider
+              label="BGM"
+              value={settings.sound.bgmVolume}
+              min={0}
+              max={1}
+              step={0.05}
+              onChange={(v) => setSound("bgmVolume", v)}
+              format={(v) => `${Math.round(v * 100)}%`}
+            />
+            <div className="flex flex-wrap gap-2 pt-1">
+              <Button
+                size="sm"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playSfx("trainGreat");
+                }}
+              >
+                ▶ 大成功SEテスト
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playSfx("gateOpen");
+                }}
+              >
+                ▶ ゲート開放SEテスト
+              </Button>
+            </div>
           </div>
         </Card>
         <Card title="バックアップ（JSON）">
