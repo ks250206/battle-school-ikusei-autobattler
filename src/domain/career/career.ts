@@ -238,7 +238,7 @@ function advanceTurn(d: Draft, rng: Rng): void {
   if (d.energy < 20 && rng.chance(0.4)) setCondition(d, -1);
   if (d.turn >= CAREER_TURNS) {
     d.phase = "graduation";
-    pushLog(d, "system", "三年間の育成が終わった。卒業登録ができます。");
+    pushLog(d, "system", "三年間の育成が終わった。残りの経験点を使ってから、卒業登録ができます。");
     return;
   }
   d.phase = "action";
@@ -414,7 +414,8 @@ export function applyCareerCommand(state: CareerState, cmd: CareerCommand, ctx: 
       break;
     }
     case "buyStat": {
-      if (d.phase === "registered" || d.phase === "graduation") return { ok: false, error: "卒業後は購入できません" };
+      // 36ターン終了後も、選手名簿に登録するまでは残りの経験点を使える
+      if (d.phase === "registered") return { ok: false, error: "選手名簿への登録後は購入できません" };
       const check = canBuyStat(d as CareerState, cmd.stat);
       if (!check.ok) return { ok: false, error: check.reason };
       const v = d.athlete.stats[cmd.stat];
@@ -425,7 +426,8 @@ export function applyCareerCommand(state: CareerState, cmd: CareerCommand, ctx: 
       break;
     }
     case "buySkill": {
-      if (d.phase === "registered" || d.phase === "graduation") return { ok: false, error: "卒業後は購入できません" };
+      // 36ターン終了後も、選手名簿に登録するまでは残りの経験点を使える
+      if (d.phase === "registered") return { ok: false, error: "選手名簿への登録後は購入できません" };
       const check = canBuySkill(d as CareerState, cmd.skillId);
       if (!check.ok) return { ok: false, error: check.reason };
       const skill = SKILL_CATALOG.get(cmd.skillId)!;

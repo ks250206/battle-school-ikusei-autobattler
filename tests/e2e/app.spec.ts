@@ -87,13 +87,18 @@ test("新規育成→行動→試合→卒業→チーム登録→リーグを�
   expect(matches).toBe(9);
   await expect(career).toHaveAttribute("data-phase", "graduation");
 
-  // 能力購入（可能なものを1つ）
-  await page.getByRole("tab", { name: "能力取得" }).click();
+  // 卒業フェーズでも登録前なら残りの経験点を使える（可能な能力を1つ購入）
+  if (await page.getByTestId("career-leftover-exp").isVisible()) {
+    await page.getByTestId("career-goto-growth").click();
+  } else {
+    await page.getByRole("tab", { name: "能力取得" }).click();
+  }
   const buy = page.locator('[data-testid^="buy-"]:enabled').first();
   if ((await buy.count()) > 0) {
     const rev = await career.getAttribute("data-rev");
     await buy.click();
     await expect(career).not.toHaveAttribute("data-rev", rev ?? "");
+    await expect(career).toHaveAttribute("data-phase", "graduation");
   }
 
   // 卒業登録 → 選手図鑑

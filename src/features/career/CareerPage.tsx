@@ -24,7 +24,7 @@ import { applyCareerCommand, graduationRank, toRegisteredAthlete } from "../../d
 import { isMatchTurn, MATCH_TURNS, monthOfTurn, turnLabel, yearOfTurn } from "../../domain/career/calendar";
 import { buildCareerMatch } from "../../domain/career/careerMatch";
 import { choiceAvailable } from "../../domain/career/events";
-import { canBuySkill, STAT_EXP_TYPE, statCost } from "../../domain/career/growth";
+import { canBuySkill, hasAffordablePurchase, STAT_EXP_TYPE, statCost } from "../../domain/career/growth";
 import { ACTIONS, repetitionMult } from "../../domain/career/training";
 import {
   type ActionId,
@@ -257,6 +257,19 @@ export function CareerPage({ careerId }: { careerId: string }) {
               <p className="mt-1 text-xs text-slate-400">
                 登録した選手の能力は固定され、卒業後の試合で上がることはありません。チーム編成・リーグで使用できます。
               </p>
+              {s.phase === "graduation" && hasAffordablePurchase(s) && (
+                <div
+                  className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-amber-600/60 bg-amber-950/30 p-2 text-sm text-amber-200"
+                  data-testid="career-leftover-exp"
+                >
+                  <span>
+                    まだ使える経験点があります。登録前なら能力・特殊能力の取得に使えます（卒業ランクにも反映）。
+                  </span>
+                  <Button size="sm" onClick={() => setTab("growth")} data-testid="career-goto-growth">
+                    能力取得へ
+                  </Button>
+                </div>
+              )}
               <div className="mt-3 flex gap-2">
                 {s.phase === "graduation" ? (
                   <Button variant="primary" onClick={() => void register()} data-testid="career-register">
@@ -462,7 +475,8 @@ function GrowthPanel({
   busy: boolean;
   onCommand: (c: CareerCommand) => void;
 }) {
-  const closed = s.phase === "graduation" || s.phase === "registered";
+  // 36ターン終了後（卒業フェーズ）も、選手名簿に登録するまでは購入できる
+  const closed = s.phase === "registered";
   return (
     <div className="space-y-4">
       <Card title="能力（1ポイントの必要経験点 = 3 + 現在値÷15、60以上は +（現在値−60）÷5）">
