@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { settingsStore, updateSettings } from "../../app/settings";
 import { useStore } from "../../app/store";
+import { setViewerBgm } from "../../audio/bgm";
+import { soundEngine } from "../../audio/soundEngine";
+import { SchoolEmblem } from "../../components/NpcPortrait";
 import { Button, cx, TeamMark, Toggle } from "../../components/ui";
+import { getMap } from "../../data/maps";
 import { RULES } from "../../domain/match/rules";
-import { LIMB_BIT, type Limb, type MatchEvent, TEAM_IDS, type TeamId } from "../../domain/match/types";
+import { LIMB_BIT, type Limb, type MatchEvent, TEAM_IDS, TEAM_LABELS, type TeamId } from "../../domain/match/types";
 import { createInterpFrame, sampleFrames } from "../../rendering/interpolate";
 import {
   CAMERA_LABELS,
@@ -25,7 +29,25 @@ const LIMB_ORDER: readonly { limb: Limb; short: string }[] = [
   { limb: "rightLeg", short: "右脚" },
   { limb: "torso", short: "胴" },
 ];
-const CAMERA_ORDER: readonly CameraMode[] = ["orbit", "follow", "gateBlue", "gateRed", "tactical"];
+const CAMERA_ORDER: readonly CameraMode[] = ["director", "orbit", "follow", "gateBlue", "gateRed", "tactical"];
+
+const DIRECTOR_LABELS_JA: Readonly<Record<string, string>> = {
+  "GATE CROSSING": "ゲート突破フォーカス",
+  "GATE OPEN FOCUS": "ゲート開放フォーカス",
+  "GATE ACTIVATION": "パネル同時起動フォーカス",
+  KNOCKOUT: "無力化ヒット",
+  "COMBAT FOCUS": "交戦エリア追尾",
+  BROADCAST: "全体中継カメラ",
+};
+
+type BannerTone = "gold" | "emerald" | "amber" | "rose" | "sky";
+type BroadcastBanner = Readonly<{
+  id: string;
+  tag: string;
+  title: string;
+  sub?: string;
+  tone: BannerTone;
+}>;
 
 type HudAthlete = { locks: number; loco: number; operating: boolean; task: number };
 type Hud = {
@@ -35,6 +57,8 @@ type Hud = {
   feed: { tick: number; text: string; tone: string }[];
   latest: number;
   complete: boolean;
+  directorLabel: string | null;
+  slowMo: boolean;
 };
 
 export type MatchViewerProps = {
@@ -65,13 +89,15 @@ export function MatchViewer({ source, onShowResult, onFastForward, initialSpeed 
     [meta, keyToIdx],
   );
   const total = durationTicks(source.config);
-  const play = useRef({ tick: 0, speed: initialSpeed, paused: false, seeking: false });
+  const play = useRef({ tick: 0, speed: initialSpeed, paused: false, seeking: false, seekVersion: 0 });
   const [paused, setPaused] = useState(false);
   const [speed, setSpeedState] = useState(initialSpeed);
-  const [camera, setCamera] = useState<CameraMode>("orbit");
+  const [camera, setCamera] = useState<CameraMode>("director");
   const [selected, setSelected] = useState<number | null>(null);
   const [webgl] = useState(() => isWebGLAvailable());
   const [renderError, setRenderError] = useState<string | null>(null);
+  const [banner, setBanner] = useState<BroadcastBanner | null>(null);
+  const [showVsIntro, setShowVsIntro] = useState(() => !settingsStore.get().render.reduceMotion);
   const [hud, setHud] = useState<Hud>(() => ({
     tick: 0,
     gates: { blue: { progress: 0, open: 0 }, red: { progress: 0, open: 0 } },
@@ -79,7 +105,24 @@ export function MatchViewer({ source, onShowResult, onFastForward, initialSpeed 
     feed: [],
     latest: 0,
     complete: false,
+    directorLabel: null,
+    slowMo: false,
   }));
+
+  // 冒頭VSマッチアップ演出（操作を一切ブロックしない2.5秒オーバーレイ）
+  useEffect(() => {
+    if (!showVsIntro) return;
+    const id = window.setTimeout(() => setShowVsIntro(false), 2500);
+    return () => window.clearTimeout(id);
+  }, [showVsIntro]);
+
+  // 試合BGM開始＆離脱時解除（親のルートBGMより常に優先）
+  useEffect(() => {
+    setViewerBgm("match");
+    return () => {
+      setViewerBgm(null);
+    };
+  }, []);
 
   // 描画初期化
   useEffect(() => {
@@ -92,6 +135,7 @@ export function MatchViewer({ source, onShowResult, onFastForward, initialSpeed 
         meta,
         settingsStore.get().render,
       );
+      renderer.setCameraMode("director");
     } catch (e) {
       setRenderError(e instanceof Error ? e.message : "3D表示を初期化できません");
       return;
@@ -114,13 +158,27 @@ export function MatchViewer({ source, onShowResult, onFastForward, initialSpeed 
     rendererRef.current?.select(selected);
   }, [selected]);
 
-  // 再生ループ
+  // 再生ループ（3D補間・決着スローモーション・SE同期・実況バナー）
   useEffect(() => {
     let raf = 0;
     let last = performance.now();
     let lastHud = 0;
+    let prevTick = 0;
+    let lastSeekVersion = play.current.seekVersion;
+    let endExtraTicks = 0;
+    let lastBannerAt = -999;
+    let prevLoco: number[] = [];
+    let lastClimax = false;
+    let bannerTimer: number | null = null;
     const interp = createInterpFrame(meta.length);
     const frameSource = { frames: () => source.frames(), frameCount: () => source.frameCount() };
+
+    const triggerBanner = (next: BroadcastBanner) => {
+      setBanner(next);
+      if (bannerTimer !== null) window.clearTimeout(bannerTimer);
+      bannerTimer = window.setTimeout(() => setBanner(null), 2800);
+    };
+
     const loop = (now: number) => {
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
@@ -128,13 +186,81 @@ export function MatchViewer({ source, onShowResult, onFastForward, initialSpeed 
       const latest = source.latestTick();
       const complete = source.complete();
       const maxTick = complete ? latest : Math.max(0, latest - RULES.snapshotInterval);
-      if (!p.paused && !p.seeking) p.tick = Math.min(maxTick, p.tick + dt * RULES.tickRate * p.speed);
-      p.tick = Math.max(0, Math.min(p.tick, maxTick));
       const events = source.events();
-      rendererRef.current?.render(frameSource, p.tick, events, keyToIdx);
+      const timeScale = rendererRef.current?.getRecommendedTimeScale(events, p.tick) ?? 1;
+
+      // 明示的なシーク時はカメラ・音声カーソル・バナー・発進検知を即座にリセットする
+      if (p.seekVersion !== lastSeekVersion) {
+        lastSeekVersion = p.seekVersion;
+        p.tick = Math.max(0, Math.min(p.tick, maxTick));
+        prevTick = p.tick;
+        prevLoco = [];
+        endExtraTicks = 0;
+        if (bannerTimer !== null) {
+          window.clearTimeout(bannerTimer);
+          bannerTimer = null;
+        }
+        setBanner(null);
+        rendererRef.current?.notifySeek();
+      } else if (!p.paused && !p.seeking) {
+        p.tick = Math.min(maxTick, p.tick + dt * RULES.tickRate * p.speed * timeScale);
+      }
+      p.tick = Math.max(0, Math.min(p.tick, maxTick));
+
+      // 試合決着直後はゲート突破パーティクルが再生し切るまで短い余韻ティックを進める（フレーム姿勢は最終値で固定）
+      if (complete && p.tick >= maxTick && !p.paused && !p.seeking && !settingsStore.get().render.reduceMotion) {
+        endExtraTicks = Math.min(45, endExtraTicks + dt * RULES.tickRate * Math.min(1, timeScale + 0.35));
+      } else if (p.tick < maxTick) {
+        endExtraTicks = 0;
+      }
+
+      // 巻き戻しや大ジャンプ時は音声・バナーの追跡基準をリセット
+      if (p.tick < prevTick || p.tick - prevTick > RULES.tickRate * 2) {
+        prevTick = p.tick;
+      } else if (!p.paused && !p.seeking && p.tick > prevTick) {
+        let topBanner: { priority: number; banner: BroadcastBanner } | null = null;
+        for (let i = events.length - 1; i >= 0; i--) {
+          const e = events[i]!;
+          if (e.tick > p.tick) continue;
+          if (e.tick <= prevTick) break;
+          playEventAudio(e, meta, keyToIdx);
+          const candidate = bannerForEvent(e, nameOf);
+          if (candidate && (!topBanner || candidate.priority > topBanner.priority)) {
+            topBanner = candidate;
+          }
+        }
+        if (topBanner && (topBanner.priority >= 8 || now - lastBannerAt > 2400)) {
+          lastBannerAt = now;
+          triggerBanner(topBanner.banner);
+        }
+        prevTick = p.tick;
+      }
+
+      rendererRef.current?.render(frameSource, p.tick + endExtraTicks, events, keyToIdx);
+
       if (now - lastHud > 150) {
         lastHud = now;
         if (sampleFrames(source.frames(), source.frameCount(), meta.length, p.tick, interp)) {
+          // 壁キック発進SEの検知
+          if (!p.paused && !p.seeking && prevLoco.length === interp.athletes.length) {
+            for (let i = 0; i < interp.athletes.length; i++) {
+              if (prevLoco[i] === 0 && interp.athletes[i]!.loco === 1) {
+                soundEngine.playSfx("wallKick", {
+                  pan: Math.max(-0.8, Math.min(0.8, interp.athletes[i]!.pos[0] / 35)),
+                });
+                break;
+              }
+            }
+          }
+          prevLoco = interp.athletes.map((a) => a.loco);
+
+          // ゲート開放中はクライマックスBGMへ切替
+          const climax = interp.gates.blue.open > 0 || interp.gates.red.open > 0;
+          if (climax !== lastClimax) {
+            lastClimax = climax;
+            setViewerBgm(climax ? "matchClimax" : "match");
+          }
+
           setHud({
             tick: p.tick,
             gates: { blue: { ...interp.gates.blue }, red: { ...interp.gates.red } },
@@ -147,13 +273,18 @@ export function MatchViewer({ source, onShowResult, onFastForward, initialSpeed 
             feed: buildFeed(events, p.tick, nameOf),
             latest,
             complete,
+            directorLabel: rendererRef.current?.getDirectorTargetLabel() ?? null,
+            slowMo: timeScale < 0.9,
           });
         }
       }
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      if (bannerTimer !== null) window.clearTimeout(bannerTimer);
+    };
   }, [source, meta, keyToIdx, nameOf]);
 
   const togglePause = useCallback(() => {
@@ -175,6 +306,7 @@ export function MatchViewer({ source, onShowResult, onFastForward, initialSpeed 
 
   const seek = (tick: number) => {
     play.current.tick = tick;
+    play.current.seekVersion += 1;
     setHud((h) => ({ ...h, tick }));
   };
 
@@ -208,6 +340,7 @@ export function MatchViewer({ source, onShowResult, onFastForward, initialSpeed 
   const remaining = (total - hud.tick) / RULES.tickRate;
   const ended = hud.complete && hud.tick >= hud.latest - 0.5;
   const r = settings.render;
+  const mapName = getMap(source.config.mapId).name;
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 lg:flex-row">
@@ -224,46 +357,109 @@ export function MatchViewer({ source, onShowResult, onFastForward, initialSpeed 
             </div>
           </div>
         )}
+
         {/* スコアボード */}
         <div
-          className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-2 text-sm"
+          className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-1.5 p-2 text-xs sm:gap-2 sm:text-sm"
           data-testid="scoreboard"
         >
           <TeamPanel
             team="blue"
             name={source.config.teams.blue.name}
+            short={source.config.teams.blue.short}
             active={active("blue")}
             gate={hud.gates.red}
-            defending={false}
           />
-          <div className="rounded-lg bg-slate-950/80 px-3 py-1 text-center">
-            <div className="font-mono text-2xl font-black tabular-nums" data-testid="match-clock">
+          <div className="shrink-0 rounded-lg border border-slate-700/70 bg-slate-950/85 px-2 py-1 text-center backdrop-blur-xs sm:px-3">
+            <div className="font-mono text-lg font-black tabular-nums sm:text-2xl" data-testid="match-clock">
               {formatClock(remaining)}
             </div>
-            <div className="text-[10px] text-slate-400">
-              {source.kind === "live" ? (hud.complete ? "試合終了・リプレイ" : "ライブ") : "リプレイ"}
+            <div className="flex items-center justify-center gap-1 text-[10px] text-slate-400">
+              <span>{source.kind === "live" ? (hud.complete ? "試合終了" : "ライブ") : "リプレイ"}</span>
+              {hud.slowMo && (
+                <span className="rounded bg-amber-400 px-1 font-mono font-black text-slate-950">SLOW-MO</span>
+              )}
             </div>
           </div>
           <TeamPanel
             team="red"
             name={source.config.teams.red.name}
+            short={source.config.teams.red.short}
             active={active("red")}
             gate={hud.gates.blue}
-            defending={false}
           />
         </div>
+
+        {/* 自動中継カメラ・キャプション */}
+        {camera === "director" && hud.directorLabel && !ended && (
+          <div className="pointer-events-none absolute left-3 top-[5.25rem] flex items-center gap-1.5 rounded-full border border-sky-500/40 bg-slate-950/80 px-2.5 py-0.5 text-[11px] font-semibold text-sky-200 backdrop-blur-xs">
+            <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-rose-500" />
+            <span>LIVE</span>
+            <span className="text-slate-400">|</span>
+            <span>{DIRECTOR_LABELS_JA[hud.directorLabel] ?? hud.directorLabel}</span>
+          </div>
+        )}
+
+        {/* スポーツ中継風 速報バナー（決着時のゲート突破バナーもそのまま表示） */}
+        {banner && (
+          <div key={banner.id} className="pointer-events-none absolute inset-x-0 top-20 z-20 flex justify-center px-4">
+            <div
+              className={cx(
+                "anim-banner-in rounded-xl border px-5 py-2 text-center shadow-2xl backdrop-blur-md",
+                banner.tone === "gold" && "border-amber-300 bg-amber-950/85 text-amber-100 shadow-amber-500/30",
+                banner.tone === "emerald" &&
+                  "border-emerald-300 bg-emerald-950/85 text-emerald-100 shadow-emerald-500/30",
+                banner.tone === "amber" && "border-amber-400/80 bg-slate-950/85 text-amber-200",
+                banner.tone === "rose" && "border-rose-400/80 bg-rose-950/85 text-rose-100",
+                banner.tone === "sky" && "border-sky-400/80 bg-slate-950/85 text-sky-100",
+              )}
+            >
+              <p className="font-mono text-[10px] font-black tracking-[0.25em] opacity-85">{banner.tag}</p>
+              <p className="text-base font-black tracking-tight sm:text-lg">{banner.title}</p>
+              {banner.sub && <p className="text-xs opacity-90">{banner.sub}</p>}
+            </div>
+          </div>
+        )}
+
+        {/* 試合開始VSマッチアップ導入（非ブロッキング・自動消去） */}
+        {showVsIntro && !ended && hud.tick < 3 * RULES.tickRate && (
+          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+            <div className="anim-vs-reveal rounded-2xl border border-sky-500/50 bg-slate-950/85 px-6 py-4 text-center shadow-2xl backdrop-blur-md">
+              <p className="font-mono text-[10px] font-bold tracking-[0.3em] text-sky-300">
+                ZERO-G ARENA LIVE ・ {mapName}
+              </p>
+              <div className="mt-2 flex items-center justify-center gap-4 sm:gap-6">
+                <div className="flex items-center gap-2">
+                  <SchoolEmblem short={source.config.teams.blue.short} team="blue" size={44} />
+                  <span className="text-base font-black text-sky-200 sm:text-lg">{source.config.teams.blue.name}</span>
+                </div>
+                <span className="font-mono text-2xl font-black italic text-amber-300">VS</span>
+                <div className="flex items-center gap-2">
+                  <span className="text-base font-black text-orange-200 sm:text-lg">
+                    {source.config.teams.red.name}
+                  </span>
+                  <SchoolEmblem short={source.config.teams.red.short} team="red" size={44} />
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 試合終了カード（下部のシークバー・再生コントロールを塞がない非ブロッキング配置） */}
         {ended && onShowResult && (
-          <div className="absolute inset-0 flex items-center justify-center bg-slate-950/60">
-            <div className="rounded-xl border border-slate-600 bg-slate-900 p-6 text-center">
-              <p className="mb-3 text-xl font-black">試合終了</p>
+          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center pb-24">
+            <div className="pointer-events-auto anim-fade-up rounded-2xl border border-amber-400/60 bg-slate-900/95 p-5 text-center shadow-2xl backdrop-blur-sm">
+              <p className="font-mono text-xs font-bold tracking-[0.3em] text-amber-300">GAME SET</p>
+              <p className="mb-3 mt-1 text-2xl font-black">試合終了</p>
               <Button variant="primary" onClick={onShowResult} data-testid="show-result">
                 結果・分析を見る
               </Button>
             </div>
           </div>
         )}
+
         {/* 操作バー */}
-        <div className="absolute inset-x-0 bottom-0 space-y-2 bg-gradient-to-t from-slate-950/95 to-transparent p-2">
+        <div className="absolute inset-x-0 bottom-0 z-10 space-y-2 bg-gradient-to-t from-slate-950/95 to-transparent p-2">
           <input
             type="range"
             aria-label="シーク"
@@ -341,6 +537,11 @@ export function MatchViewer({ source, onShowResult, onFastForward, initialSpeed 
               checked={r.showLabels}
               onChange={(v) => void updateSettings((s) => ({ ...s, render: { ...s.render, showLabels: v } }))}
             />
+            <Toggle
+              label="発光"
+              checked={r.bloom !== false}
+              onChange={(v) => void updateSettings((s) => ({ ...s, render: { ...s.render, bloom: v } }))}
+            />
           </div>
         </div>
         {TEAM_IDS.map((team) => (
@@ -370,6 +571,106 @@ export function MatchViewer({ source, onShowResult, onFastForward, initialSpeed 
   );
 }
 
+function playEventAudio(e: MatchEvent, meta: readonly RenderAthleteMeta[], keyToIdx: ReadonlyMap<string, number>) {
+  switch (e.type) {
+    case "shot": {
+      const idx = keyToIdx.get(e.shooterId) ?? 0;
+      const team = meta[idx]?.team ?? "blue";
+      const pan = Math.max(-0.85, Math.min(0.85, e.from[0] / 35));
+      soundEngine.playSfx(team === "blue" ? "laserBlue" : "laserRed", {
+        pan,
+        gain: e.hitId ? 0.9 : 0.45,
+      });
+      break;
+    }
+    case "lock":
+      soundEngine.playSfx("limbLock");
+      break;
+    case "disabled":
+      soundEngine.playSfx("torsoDisable");
+      break;
+    case "activationStarted":
+      soundEngine.playSfx("panelStart");
+      break;
+    case "gateOpened":
+      soundEngine.playSfx("gateOpen");
+      break;
+    case "gateCrossed":
+      soundEngine.playSfx("gateCross");
+      break;
+    case "matchEnded":
+      soundEngine.playSfx(e.winner === "blue" ? "matchWin" : e.winner === "red" ? "matchLoss" : "uiConfirm");
+      break;
+  }
+}
+
+function bannerForEvent(
+  e: MatchEvent,
+  nameOf: (k: string | null) => string,
+): { priority: number; banner: BroadcastBanner } | null {
+  switch (e.type) {
+    case "gateCrossed":
+      return {
+        priority: 10,
+        banner: {
+          id: `cross-${e.tick}`,
+          tag: "GATE CROSSED!",
+          title: `${nameOf(e.athleteId)} がゲート突破！`,
+          tone: "gold",
+        },
+      };
+    case "gateOpened":
+      return {
+        priority: 9,
+        banner: {
+          id: `open-${e.tick}`,
+          tag: "GATE OPEN!",
+          title: `${TEAM_LABELS[e.teamId].mark} 敵ゲート開放！`,
+          sub: `${nameOf(e.operatorIds[0])} ・ ${nameOf(e.operatorIds[1])}`,
+          tone: "emerald",
+        },
+      };
+    case "activationStarted":
+      return {
+        priority: 6,
+        banner: {
+          id: `act-${e.tick}`,
+          tag: "GATE ACTIVATING",
+          title: `${TEAM_LABELS[e.teamId].mark} 同時パネル起動開始！`,
+          sub: `${nameOf(e.operatorIds[0])} ・ ${nameOf(e.operatorIds[1])}`,
+          tone: "amber",
+        },
+      };
+    case "disabled":
+      return {
+        priority: 5,
+        banner: {
+          id: `dis-${e.tick}-${e.athleteId}`,
+          tag: "TORSO LOCKED",
+          title: `${nameOf(e.athleteId)} 行動不能！`,
+          sub: `HIT BY ${nameOf(e.byId)}`,
+          tone: "rose",
+        },
+      };
+    case "lock":
+      if (e.targetInFlight && e.distance >= 12) {
+        return {
+          priority: 2,
+          banner: {
+            id: `lock-${e.tick}-${e.targetId}`,
+            tag: "AERIAL SNIPE",
+            title: `${nameOf(e.shooterId)} 空中ロック！`,
+            sub: `→ ${nameOf(e.targetId)} (${e.distance.toFixed(0)}m)`,
+            tone: "sky",
+          },
+        };
+      }
+      return null;
+    default:
+      return null;
+  }
+}
+
 function buildFeed(events: readonly MatchEvent[], tick: number, nameOf: (k: string | null) => string) {
   const out: { tick: number; text: string; tone: string }[] = [];
   for (let i = events.length - 1; i >= 0 && out.length < 8; i--) {
@@ -384,36 +685,47 @@ function buildFeed(events: readonly MatchEvent[], tick: number, nameOf: (k: stri
 function TeamPanel({
   team,
   name,
+  short,
   active,
   gate,
 }: {
   team: TeamId;
   name: string;
+  short: string;
   active: number;
   /** 攻撃対象（相手）ゲートの状態 */
   gate: { progress: number; open: number };
-  defending: boolean;
 }) {
   const activation = RULES.activationSec * RULES.tickRate;
   const open = gate.open > 0;
   return (
-    <div className={cx("min-w-40 rounded-lg bg-slate-950/80 px-3 py-1", team === "red" && "text-right")}>
-      <div className="truncate font-bold">
-        <TeamMark team={team} /> {name}
-      </div>
-      <div className="text-xs text-slate-300" data-testid={`active-${team}`}>
-        活動可能 <span className="font-mono text-base font-black text-slate-50">{active}</span>/8
-      </div>
-      <div className="mt-0.5 text-[11px]">
-        {open ? (
-          <span className="font-bold text-emerald-300">敵ゲート開放中 {(gate.open / RULES.tickRate).toFixed(1)}s</span>
-        ) : gate.progress > 0 ? (
-          <span className="text-amber-200">
-            起動中 {(gate.progress / RULES.tickRate).toFixed(1)}/{(activation / RULES.tickRate).toFixed(0)}s
-          </span>
-        ) : (
-          <span className="text-slate-500">敵ゲート：閉</span>
-        )}
+    <div
+      className={cx(
+        "flex min-w-0 flex-1 max-w-[42%] items-center gap-1.5 rounded-lg border border-slate-700/60 bg-slate-950/85 px-2 py-1 backdrop-blur-xs sm:max-w-xs sm:gap-2 sm:px-2.5 sm:py-1.5",
+        team === "red" && "flex-row-reverse text-right",
+      )}
+    >
+      <SchoolEmblem short={short} team={team} size={32} className="hidden shrink-0 min-[460px]:block" />
+      <div className="min-w-0 flex-1">
+        <div className="truncate font-bold">
+          <TeamMark team={team} /> {name}
+        </div>
+        <div className="text-[11px] text-slate-300 sm:text-xs" data-testid={`active-${team}`}>
+          活動 <span className="font-mono text-sm font-black text-slate-50 sm:text-base">{active}</span>/8
+        </div>
+        <div className="mt-0.5 truncate text-[10px] sm:text-[11px]">
+          {open ? (
+            <span className="font-bold text-emerald-300">
+              敵ゲート開放中 {(gate.open / RULES.tickRate).toFixed(1)}s
+            </span>
+          ) : gate.progress > 0 ? (
+            <span className="text-amber-200">
+              起動中 {(gate.progress / RULES.tickRate).toFixed(1)}/{(activation / RULES.tickRate).toFixed(0)}s
+            </span>
+          ) : (
+            <span className="text-slate-500">敵ゲート：閉</span>
+          )}
+        </div>
       </div>
     </div>
   );

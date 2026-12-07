@@ -124,4 +124,26 @@ export type CareerMatchOutcomeInput = Readonly<{
   panelSec: number;
 }>;
 
-export type CareerResult = { ok: true; state: CareerState; messages: readonly string[] } | { ok: false; error: string };
+export type CareerActionFeedback = Readonly<{
+  greatSuccess?: boolean;
+  expDelta?: Readonly<Partial<Record<"technique" | "physical" | "tactics" | "mental", number>>>;
+  energyDelta?: number;
+  conditionDelta?: number;
+  injured?: boolean;
+  friendshipDelta?: Readonly<{ npcId: string; value: number }>;
+  eventOutcome?: Readonly<{
+    eventId: string;
+    title: string;
+    choiceLabel: string;
+    text: string;
+    speaker?: string;
+    location?: string;
+    time?: string;
+    beats?: readonly { speaker?: string; expression?: string; text: string }[];
+    effects: readonly string[];
+  }>;
+}>;
+
+export type CareerResult =
+  | { ok: true; state: CareerState; messages: readonly string[]; feedback?: CareerActionFeedback }
+  | { ok: false; error: string };

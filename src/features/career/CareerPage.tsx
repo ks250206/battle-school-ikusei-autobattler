@@ -1,5 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { settingsStore } from "../../app/settings";
+import { useStore } from "../../app/store";
 import { reportError, toast } from "../../app/toast";
+import { soundEngine } from "../../audio/soundEngine";
+import { NpcPortrait, SchoolEmblem, type NpcExpression } from "../../components/NpcPortrait";
+import { SceneBackdrop } from "../../components/SceneBackdrop";
 import {
   Badge,
   Button,
@@ -17,18 +22,24 @@ import { CAREER_EVENTS } from "../../data/careerEvents";
 import { CAREER_NPCS, careerNpc } from "../../data/careerNpcs";
 import { getMap } from "../../data/maps";
 import { SKILLS } from "../../data/skills";
-import { EXP_LABELS, EXP_TYPES } from "../../domain/athlete/skills";
+import { EXP_LABELS, EXP_TYPES, type ExpType } from "../../domain/athlete/skills";
 import { overallRating, STAT_KEYS, STAT_LABELS, statTotal } from "../../domain/athlete/stats";
 import { APTITUDE_LABELS, ROLE_LABELS } from "../../domain/athlete/types";
-import { applyCareerCommand, graduationRank, toRegisteredAthlete } from "../../domain/career/career";
 import { isMatchTurn, MATCH_TURNS, monthOfTurn, turnLabel, yearOfTurn } from "../../domain/career/calendar";
+import {
+  applyCareerCommand,
+  buildGraduationEpilogue,
+  buildPreMatchBriefing,
+  graduationRank,
+  toRegisteredAthlete,
+} from "../../domain/career/career";
 import { buildCareerMatch } from "../../domain/career/careerMatch";
-import { choiceAvailable } from "../../domain/career/events";
 import { canBuySkill, hasAffordablePurchase, STAT_EXP_TYPE, statCost } from "../../domain/career/growth";
 import { ACTIONS, repetitionMult } from "../../domain/career/training";
 import {
   type ActionId,
   CAREER_TURNS,
+  type CareerActionFeedback,
   type CareerCommand,
   type CareerState,
   CONDITION_LABELS,
@@ -37,17 +48,22 @@ import { SIM_VERSION } from "../../simulation/engine/match";
 import { repository } from "../../storage/repository";
 import { startMatch } from "../match/matchFlow";
 import { AthletePortrait } from "../roster/AthletePortrait";
+import { EventOutcomeCard, EventTheaterModal } from "./EventTheater";
 
 const CONDITION_COLORS = ["text-violet-300", "text-sky-300", "text-slate-200", "text-orange-300", "text-rose-300"];
 
 export function CareerPage({ careerId }: { careerId: string }) {
+  const settings = useStore(settingsStore);
   const [state, setState] = useState<CareerState | null | "missing">(null);
   const [messages, setMessages] = useState<readonly string[]>([]);
+  const [feedback, setFeedback] = useState<CareerActionFeedback | null>(null);
+  const [expPop, setExpPop] = useState<{ key: number; deltas: Partial<Record<ExpType, number>> } | null>(null);
   const [tab, setTab] = useState<"action" | "growth" | "record">("action");
   const [socialOpen, setSocialOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   /** 確定したコマンド数（E2E・支援技術向けの状態変化の目印） */
   const [rev, setRev] = useState(0);
+  const prevEventIdRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     repository
@@ -59,11 +75,23 @@ export function CareerPage({ careerId }: { careerId: string }) {
       });
   }, [careerId]);
 
+  const currentEventId =
+    state && state !== "missing" && state.phase === "event" ? state.pendingEvents[0]?.eventId : undefined;
+
+  useEffect(() => {
+    if (currentEventId && currentEventId !== prevEventIdRef.current) {
+      soundEngine.playSfx("eventAppear");
+    }
+    prevEventIdRef.current = currentEventId;
+  }, [currentEventId]);
+
   const run = useCallback(
     async (cmd: CareerCommand) => {
       if (!state || state === "missing" || busy) return;
+      soundEngine.unlock();
       const r = applyCareerCommand(state, cmd, { now: new Date().toISOString() });
       if (!r.ok) {
+        soundEngine.playSfx("uiCancel");
         toast(r.error, "error");
         return;
       }
@@ -73,6 +101,25 @@ export function CareerPage({ careerId }: { careerId: string }) {
         setState(r.state);
         setRev((v) => v + 1);
         if (cmd.type === "act" || cmd.type === "chooseEvent" || r.messages.length > 0) setMessages(r.messages);
+        if (cmd.type === "act" || cmd.type === "chooseEvent") {
+          setFeedback(r.feedback ?? null);
+          if (r.feedback?.expDelta) {
+            setExpPop({ key: Date.now(), deltas: r.feedback.expDelta });
+          }
+        }
+        // SE 再生
+        if (cmd.type === "act") {
+          if (r.feedback?.injured) soundEngine.playSfx("injury");
+          else if (r.feedback?.greatSuccess) soundEngine.playSfx("trainGreat");
+          else if (cmd.action === "socialize") soundEngine.playSfx("friendshipUp");
+          else soundEngine.playSfx("trainComplete");
+        } else if (cmd.type === "chooseEvent") {
+          soundEngine.playSfx("choiceSelect");
+        } else if (cmd.type === "buyStat") {
+          soundEngine.playSfx("statUp");
+        } else if (cmd.type === "buySkill") {
+          soundEngine.playSfx("skillUnlock");
+        }
       } catch (e) {
         reportError(e, "自動保存に失敗しました");
       } finally {
@@ -81,6 +128,17 @@ export function CareerPage({ careerId }: { careerId: string }) {
     },
     [state, busy],
   );
+
+  const briefing = useMemo(() => {
+    if (!state || state === "missing" || state.phase !== "match" || !state.pendingMatch) return null;
+    return buildPreMatchBriefing(state, state.pendingMatch);
+  }, [state]);
+
+  const epilogue = useMemo(() => {
+    if (!state || state === "missing") return null;
+    if (state.phase !== "graduation" && state.phase !== "registered") return null;
+    return buildGraduationEpilogue(state);
+  }, [state]);
 
   if (state === null) return <Spinner />;
   if (state === "missing")
@@ -96,6 +154,8 @@ export function CareerPage({ careerId }: { careerId: string }) {
 
   const playMatch = (mode: "watch" | "result") => {
     if (!s.pendingMatch) return;
+    soundEngine.unlock();
+    soundEngine.playSfx("matchStart");
     try {
       const setup = buildCareerMatch(s, s.pendingMatch, SIM_VERSION);
       startMatch({
@@ -111,6 +171,7 @@ export function CareerPage({ careerId }: { careerId: string }) {
   };
 
   const register = async () => {
+    soundEngine.unlock();
     const r = applyCareerCommand(s, { type: "graduate" }, { now: new Date().toISOString() });
     if (!r.ok) {
       toast(r.error, "error");
@@ -120,7 +181,8 @@ export function CareerPage({ careerId }: { careerId: string }) {
       const athlete = toRegisteredAthlete(r.state, new Date().toISOString());
       await repository.graduate(r.state, athlete);
       setState(r.state);
-      toast(`${athlete.name}を選手名簿に登録しました`, "success");
+      soundEngine.playSfx("graduationFanfare");
+      toast(`${athlete.name}（${athlete.profile.epithet ?? ""}）を選手名簿に登録しました`, "success");
     } catch (e) {
       reportError(e, "選手登録に失敗しました");
     }
@@ -142,21 +204,21 @@ export function CareerPage({ careerId }: { careerId: string }) {
         subtitle={`${APTITUDE_LABELS[s.athlete.aptitude]}・役割 ${ROLE_LABELS[s.athlete.preferredRole].name}・利き腕 ${s.athlete.dominantHand === "right" ? "右" : "左"}`}
         back="#/career"
       />
-      <div className="grid gap-4 lg:grid-cols-[19rem_1fr]">
-        {/* 状態 */}
+      <div className="grid gap-4 lg:grid-cols-[19.5rem_1fr]">
+        {/* 左サイドバー：選手状態・経験点・仲間 */}
         <div className="max-lg:contents lg:space-y-4">
-          <Card className="max-lg:order-1">
+          <Card className={cx("max-lg:order-1", isMatchTurn(s.turn) && s.turn < CAREER_TURNS && "border-amber-500/60")}>
             <div className="flex items-center gap-3">
-              <AthletePortrait appearance={s.athlete.appearance} size={64} />
+              <AthletePortrait appearance={s.athlete.appearance} size={68} />
               <div>
-                <p className="text-2xl font-black" data-testid="career-date">
+                <p key={s.turn} className="anim-calendar-tick text-2xl font-black" data-testid="career-date">
                   {turnLabel(s.turn)}
                 </p>
                 <p className="text-sm text-slate-400">
                   ターン {Math.min(s.turn + 1, CAREER_TURNS)}/{CAREER_TURNS}
                   {nextMatchTurn !== undefined && s.turn < CAREER_TURNS && (
-                    <span className="ml-2">
-                      次の試合：{monthOfTurn(nextMatchTurn)}月{nextMatchTurn === s.turn ? "（今月）" : ""}
+                    <span className={cx("ml-2", nextMatchTurn === s.turn && "font-bold text-amber-300")}>
+                      次の試合：{monthOfTurn(nextMatchTurn)}月{nextMatchTurn === s.turn ? "（今月！）" : ""}
                     </span>
                   )}
                 </p>
@@ -187,106 +249,246 @@ export function CareerPage({ careerId }: { careerId: string }) {
               {s.injuryTurns > 0 && <Badge color="rose">負傷中（残り{s.injuryTurns}ターン・練習効率低下）</Badge>}
             </div>
           </Card>
+
           <Card title="経験点" className="max-lg:order-3">
             <div className="grid grid-cols-2 gap-2 text-sm" data-testid="career-exp">
-              {EXP_TYPES.map((t) => (
-                <div key={t} className="flex justify-between rounded bg-slate-800/70 px-2 py-1">
-                  <span className="text-slate-300">{EXP_LABELS[t]}</span>
-                  <span className="font-mono font-bold">{s.exp[t]}</span>
-                </div>
-              ))}
+              {EXP_TYPES.map((t) => {
+                const delta = expPop?.deltas[t];
+                return (
+                  <div key={t} className="relative flex justify-between rounded bg-slate-800/70 px-2 py-1.5">
+                    <span className="text-slate-300">{EXP_LABELS[t]}</span>
+                    <span className="font-mono font-bold">{s.exp[t]}</span>
+                    {delta !== undefined && delta > 0 && (
+                      <span
+                        key={`${expPop?.key}-${t}`}
+                        className="anim-float-exp pointer-events-none absolute -top-3 right-1 rounded bg-amber-400/90 px-1.5 text-[11px] font-black text-slate-950 shadow"
+                      >
+                        +{delta}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </Card>
+
           <Card title="仲間・教官" className="max-lg:order-3">
-            <ul className="space-y-2 text-sm">
-              {CAREER_NPCS.map((n) => (
-                <li key={n.id}>
-                  <div className="flex justify-between">
-                    <span>
-                      {n.name} <span className="text-xs text-slate-500">{n.title}</span>
-                    </span>
-                    <span className="font-mono">{s.friendship[n.id] ?? 0}</span>
-                  </div>
-                  <ProgressBar value={s.friendship[n.id] ?? 0} color="bg-pink-400" label={`${n.name}との友情`} />
-                </li>
-              ))}
+            <ul className="space-y-2.5 text-sm">
+              {CAREER_NPCS.map((n) => {
+                const val = s.friendship[n.id] ?? 0;
+                const expr: NpcExpression = val >= 70 ? "smile" : val >= 40 ? "neutral" : "serious";
+                return (
+                  <li key={n.id} className="flex items-center gap-2.5">
+                    <NpcPortrait npcId={n.id} expression={expr} size={38} className="ring-1 ring-slate-700" />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex justify-between gap-1">
+                        <span className="truncate font-medium">
+                          {n.name} <span className="text-[11px] text-slate-500">{n.title.split("・")[0]}</span>
+                        </span>
+                        <span className="font-mono text-xs text-slate-300">{val}</span>
+                      </div>
+                      <ProgressBar
+                        value={val}
+                        color={val >= 70 ? "bg-amber-400" : "bg-pink-400"}
+                        label={`${n.name}との友情`}
+                      />
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           </Card>
         </div>
 
+        {/* 右メインエリア */}
         <div className="space-y-4 max-lg:order-2">
-          {messages.length > 0 && (
-            <Card className="border-sky-700/60" title="出来事">
+          {/* イベント結末エピローグまたは訓練フィードバック */}
+          {feedback?.eventOutcome ? (
+            <EventOutcomeCard
+              outcome={feedback.eventOutcome}
+              athleteName={s.athlete.name}
+              onDismiss={() => setFeedback(null)}
+            />
+          ) : messages.length > 0 ? (
+            <Card
+              className={cx(
+                feedback?.greatSuccess
+                  ? "anim-great-flash border-amber-400/80 bg-gradient-to-r from-amber-950/50 via-slate-900 to-slate-900"
+                  : feedback?.injured
+                    ? "border-rose-500/70 bg-rose-950/25"
+                    : "border-sky-700/60",
+              )}
+              title={feedback?.greatSuccess ? "✨ 大成功！" : "出来事"}
+            >
               <ul className="space-y-0.5 text-sm text-sky-100" data-testid="career-messages">
                 {messages.map((m, i) => (
-                  <li key={i}>・{m}</li>
+                  <li key={i} className={cx(feedback?.greatSuccess && i === 0 && "font-bold text-amber-200")}>
+                    ・{m}
+                  </li>
                 ))}
               </ul>
             </Card>
-          )}
+          ) : null}
 
-          {s.phase === "match" && s.pendingMatch && (
-            <Card className="border-amber-600/70" title={`定期試合：${s.pendingMatch.label}`}>
-              <p className="text-sm text-slate-300">
-                対戦相手：<span className="font-bold">{s.pendingMatch.opponentName}</span>（推定レベル{" "}
-                {s.pendingMatch.opponentLevel}）・マップ：
-                {getMap(s.pendingMatch.mapId).name}
-              </p>
-              <p className="mt-1 text-xs text-slate-400">
-                あなたは
-                ▲ゼロG・アカデミーの一員として出場します。試合の結果に応じて経験点と評価を得ます（敗北しても育成は続きます）。
-              </p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <Button variant="primary" onClick={() => playMatch("watch")} data-testid="career-match-watch">
-                  試合を観戦する
-                </Button>
-                <Button onClick={() => playMatch("result")} data-testid="career-match-result">
-                  結果のみ
-                </Button>
+          {/* 定期試合 ロッカールーム・ブリーフィング */}
+          {s.phase === "match" && s.pendingMatch && briefing && (
+            <div className="anim-fade-up overflow-hidden rounded-2xl border border-amber-500/70 bg-slate-900/95 shadow-xl shadow-amber-950/30">
+              <div className="relative h-36 w-full overflow-hidden border-b border-slate-700/80">
+                <SceneBackdrop location={briefing.location} time={briefing.time} className="h-full w-full" />
+                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/50 to-slate-950/30" />
+                <div className="absolute inset-0 flex flex-col justify-between p-4">
+                  <div className="flex items-center justify-between">
+                    <Badge color={s.pendingMatch.final ? "amber" : "sky"}>
+                      {s.pendingMatch.final ? "★ 最終大会 頂上決戦" : `定期試合：${s.pendingMatch.label}`}
+                    </Badge>
+                    <span className="rounded bg-slate-950/70 px-2 py-0.5 text-xs text-slate-300">
+                      マップ：{getMap(s.pendingMatch.mapId).name}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-center gap-4 sm:gap-7">
+                    <div className="flex items-center gap-2">
+                      <SchoolEmblem short="ZGA" team="blue" size={44} />
+                      <div className="text-left">
+                        <p className="text-sm font-black text-sky-200">ゼロG・アカデミー</p>
+                        <p className="text-[11px] text-slate-400">▲ あなた出場</p>
+                      </div>
+                    </div>
+                    <span className="font-mono text-2xl font-black italic text-amber-300 drop-shadow">VS</span>
+                    <div className="flex items-center gap-2">
+                      <div className="text-right">
+                        <p className="text-sm font-black text-orange-200">{s.pendingMatch.opponentName}</p>
+                        <p className="text-[11px] text-slate-400">
+                          Lv.{s.pendingMatch.opponentLevel} ・ エース：{briefing.aceName}
+                        </p>
+                      </div>
+                      <SchoolEmblem short={s.pendingMatch.opponentShort} team="red" size={44} />
+                    </div>
+                  </div>
+                </div>
               </div>
-            </Card>
-          )}
-
-          {(s.phase === "graduation" || s.phase === "registered") && (
-            <Card className="border-emerald-600/70" title="卒業">
-              <p className="text-sm text-slate-300">
-                総合 {overallRating(s.athlete.stats)}（入学時 {Math.round(statTotal(s.initialStats) / 8)}）・評価{" "}
-                {s.evaluation}・特殊能力 {s.athlete.skillIds.length}個・卒業ランク{" "}
-                <span className="text-xl font-black text-amber-300">{graduationRank(s)}</span>
-              </p>
-              <p className="mt-1 text-xs text-slate-400">
-                登録した選手の能力は固定され、卒業後の試合で上がることはありません。チーム編成・リーグで使用できます。
-              </p>
-              {s.phase === "graduation" && hasAffordablePurchase(s) && (
-                <div
-                  className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-amber-600/60 bg-amber-950/30 p-2 text-sm text-amber-200"
-                  data-testid="career-leftover-exp"
-                >
-                  <span>
-                    まだ使える経験点があります。登録前なら能力・特殊能力の取得に使えます（卒業ランクにも反映）。
-                  </span>
-                  <Button size="sm" onClick={() => setTab("growth")} data-testid="career-goto-growth">
-                    能力取得へ
+              <div className="space-y-3 p-4">
+                <p className="text-xs font-medium text-amber-200/90">対戦校の特徴：{briefing.schoolMotto}</p>
+                <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+                  {briefing.beats.map((b, i) => (
+                    <div key={i} className="flex items-start gap-2.5">
+                      {b.speaker && (
+                        <NpcPortrait
+                          npcId={b.speaker}
+                          expression={(b.expression ?? "neutral") as NpcExpression}
+                          size={44}
+                        />
+                      )}
+                      <div className="min-w-0 flex-1 text-xs leading-relaxed text-slate-200 sm:text-sm">
+                        {b.speaker && (
+                          <span className="mr-1.5 font-bold text-sky-300">{careerNpc(b.speaker)?.name}</span>
+                        )}
+                        {b.text}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-xs text-slate-400">
+                  試合の結果と活躍に応じて経験点と評価を得ます（敗北しても育成は続きます）。
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="primary" onClick={() => playMatch("watch")} data-testid="career-match-watch">
+                    ▶ 試合を観戦する（3D中継）
+                  </Button>
+                  <Button onClick={() => playMatch("result")} data-testid="career-match-result">
+                    結果のみ
                   </Button>
                 </div>
-              )}
-              <div className="mt-3 flex gap-2">
-                {s.phase === "graduation" ? (
-                  <Button variant="primary" onClick={() => void register()} data-testid="career-register">
-                    選手名簿に登録する
-                  </Button>
-                ) : (
-                  <>
-                    <LinkButton href={`#/roster/${encodeURIComponent(s.registeredAthleteId ?? "")}`} variant="primary">
-                      選手図鑑で見る
-                    </LinkButton>
-                    <LinkButton href="#/teams/new">チームを編成する</LinkButton>
-                  </>
-                )}
               </div>
-            </Card>
+            </div>
           )}
 
+          {/* 卒業式・エピローグカード */}
+          {(s.phase === "graduation" || s.phase === "registered") && epilogue && (
+            <div className="anim-fade-up overflow-hidden rounded-2xl border border-emerald-500/70 bg-slate-900/95 shadow-xl shadow-emerald-950/30">
+              <div className="relative h-36 w-full overflow-hidden border-b border-slate-700/80">
+                <SceneBackdrop location="auditorium" time="morning" className="h-full w-full" />
+                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/50 to-transparent" />
+                <div className="absolute inset-x-4 bottom-3 flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-bold tracking-[0.2em] text-emerald-300">GRADUATION EPILOGUE</p>
+                    <p className="text-2xl font-black text-white">
+                      {s.athlete.name}
+                      <span className="ml-2 text-base font-bold text-sky-300">「{epilogue.epithet}」</span>
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-amber-400/70 bg-slate-950/85 px-3.5 py-1.5 text-center">
+                    <p className="text-[10px] text-amber-200">卒業ランク</p>
+                    <p className="font-mono text-3xl font-black text-amber-300">{graduationRank(s)}</p>
+                  </div>
+                </div>
+              </div>
+              <div className="space-y-3 p-4">
+                <p className="text-sm text-slate-300">
+                  総合 <span className="font-mono font-bold text-white">{overallRating(s.athlete.stats)}</span>（入学時{" "}
+                  {Math.round(statTotal(s.initialStats) / 8)}）・評価{" "}
+                  <span className="font-mono font-bold text-white">{s.evaluation}</span>・特殊能力{" "}
+                  {s.athlete.skillIds.length}個
+                </p>
+
+                {/* 最も絆の深いNPCからの送別メッセージ */}
+                <div className="flex items-start gap-3 rounded-xl border border-sky-700/50 bg-slate-950/70 p-3">
+                  <NpcPortrait npcId={epilogue.closestNpcId} expression="smile" size={64} />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-bold text-sky-300">
+                      {epilogue.closestNpcName}（{epilogue.closestNpcTitle}・友情 {epilogue.closestFriendship}）より
+                    </p>
+                    <p className="mt-1 text-sm leading-relaxed text-slate-100">{epilogue.farewellQuote}</p>
+                  </div>
+                </div>
+
+                {/* 3年間のハイライト */}
+                <div className="rounded-lg bg-slate-950/50 p-3">
+                  <p className="mb-1 text-xs font-bold text-slate-400">三年間の軌跡</p>
+                  <ul className="space-y-0.5 text-xs text-slate-200">
+                    {epilogue.highlights.map((h, i) => (
+                      <li key={i}>★ {h}</li>
+                    ))}
+                  </ul>
+                </div>
+
+                <p className="text-xs text-slate-400">
+                  登録した選手の能力は固定され、卒業後の試合で上がることはありません。チーム編成・リーグで使用できます。
+                </p>
+                {s.phase === "graduation" && hasAffordablePurchase(s) && (
+                  <div
+                    className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-600/60 bg-amber-950/30 p-2 text-sm text-amber-200"
+                    data-testid="career-leftover-exp"
+                  >
+                    <span>
+                      まだ使える経験点があります。登録前なら能力・特殊能力の取得に使えます（卒業ランク・称号にも反映）。
+                    </span>
+                    <Button size="sm" onClick={() => setTab("growth")} data-testid="career-goto-growth">
+                      能力取得へ
+                    </Button>
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  {s.phase === "graduation" ? (
+                    <Button variant="primary" onClick={() => void register()} data-testid="career-register">
+                      選手名簿に登録する
+                    </Button>
+                  ) : (
+                    <>
+                      <LinkButton
+                        href={`#/roster/${encodeURIComponent(s.registeredAthleteId ?? "")}`}
+                        variant="primary"
+                      >
+                        選手図鑑で見る
+                      </LinkButton>
+                      <LinkButton href="#/teams/new">チームを編成する</LinkButton>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* タブ切替 */}
           <div className="flex gap-2" role="tablist">
             {(
               [
@@ -299,7 +501,10 @@ export function CareerPage({ careerId }: { careerId: string }) {
                 key={k}
                 size="sm"
                 variant={tab === k ? "primary" : "secondary"}
-                onClick={() => setTab(k)}
+                onClick={() => {
+                  soundEngine.playSfx("uiClick");
+                  setTab(k);
+                }}
                 role="tab"
                 aria-selected={tab === k}
               >
@@ -324,7 +529,7 @@ export function CareerPage({ careerId }: { careerId: string }) {
                       onClick={() =>
                         a.id === "socialize" ? setSocialOpen(true) : void run({ type: "act", action: a.id })
                       }
-                      className="rounded-lg border border-slate-700 bg-slate-800/70 p-3 text-left transition-colors hover:border-sky-500 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+                      className="rounded-xl border border-slate-700 bg-slate-800/70 p-3 text-left transition-all hover:-translate-y-0.5 hover:border-sky-400 hover:bg-slate-800 hover:shadow-md hover:shadow-sky-950/60 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:translate-y-0"
                       data-testid={`action-${a.id}`}
                     >
                       <div className="flex items-center justify-between">
@@ -339,7 +544,7 @@ export function CareerPage({ careerId }: { careerId: string }) {
                         {a.primary.length > 0 && `主：${a.primary.map((t) => EXP_LABELS[t]).join("・")}`}
                         {a.secondary.length > 0 && ` 副：${a.secondary.map((t) => EXP_LABELS[t]).join("・")}`}
                         {a.id === "rest" && "調子が上がりやすい"}
-                        {a.id === "socialize" && "友情・イベント"}
+                        {a.id === "socialize" && "友情・専用エピソード"}
                       </p>
                       {rep < 1 && (
                         <p className="mt-0.5 text-[11px] text-amber-300">連続選択で効率 {Math.round(rep * 100)}%</p>
@@ -411,57 +616,51 @@ export function CareerPage({ careerId }: { careerId: string }) {
         </div>
       </div>
 
+      {/* 交流相手選択モーダル（ポートレート付き） */}
       <Modal open={socialOpen} title="誰と過ごす？" onClose={() => setSocialOpen(false)}>
         <div className="space-y-2">
-          {CAREER_NPCS.map((n) => (
-            <button
-              key={n.id}
-              type="button"
-              onClick={() => {
-                setSocialOpen(false);
-                void run({ type: "act", action: "socialize" as ActionId, npcId: n.id });
-              }}
-              className="w-full rounded-lg border border-slate-700 bg-slate-800 p-3 text-left hover:border-sky-500"
-            >
-              <div className="flex justify-between">
-                <span className="font-bold">{n.name}</span>
-                <span className="text-sm text-slate-400">友情 {s.friendship[n.id] ?? 0}</span>
-              </div>
-              <p className="text-xs text-slate-400">{n.description}</p>
-            </button>
-          ))}
+          {CAREER_NPCS.map((n) => {
+            const val = s.friendship[n.id] ?? 0;
+            return (
+              <button
+                key={n.id}
+                type="button"
+                onClick={() => {
+                  setSocialOpen(false);
+                  void run({ type: "act", action: "socialize" as ActionId, npcId: n.id });
+                }}
+                className="flex w-full items-center gap-3 rounded-xl border border-slate-700 bg-slate-800/90 p-2.5 text-left transition-colors hover:border-sky-400 hover:bg-slate-800"
+              >
+                <NpcPortrait npcId={n.id} expression={val >= 60 ? "smile" : "neutral"} size={52} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-100">
+                      {n.name} <span className="text-xs font-normal text-slate-400">{n.title}</span>
+                    </span>
+                    <span className="font-mono text-xs font-bold text-pink-300">友情 {val}</span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-400">{n.description}</p>
+                </div>
+              </button>
+            );
+          })}
           <Button variant="ghost" onClick={() => setSocialOpen(false)}>
             やめる
           </Button>
         </div>
       </Modal>
 
-      <Modal open={!!event} title={event ? `イベント：${event.title}` : ""}>
-        {event && (
-          <div data-testid="career-event">
-            {event.speaker && <p className="mb-1 text-sm font-bold text-sky-300">{careerNpc(event.speaker)?.name}</p>}
-            <p className="mb-4 text-slate-200">{event.text}</p>
-            <div className="space-y-2">
-              {event.choices.map((c) => {
-                const ok = choiceAvailable(s, c);
-                return (
-                  <button
-                    key={c.id}
-                    type="button"
-                    disabled={!ok || busy}
-                    onClick={() => void run({ type: "chooseEvent", eventId: event.id, choiceId: c.id })}
-                    className="w-full rounded-lg border border-slate-600 bg-slate-800 p-3 text-left hover:border-amber-400 disabled:opacity-40"
-                    data-testid={`event-choice-${c.id}`}
-                  >
-                    <p className="font-bold">{c.label}</p>
-                    <p className="text-xs text-amber-200">{c.hint}</p>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-      </Modal>
+      {/* ADVイベントシアターモーダル */}
+      <EventTheaterModal
+        event={event}
+        state={s}
+        busy={busy}
+        reduceMotion={settings.render.reduceMotion}
+        previousOutcome={feedback?.eventOutcome}
+        onChoose={(choiceId) => {
+          if (event) void run({ type: "chooseEvent", eventId: event.id, choiceId });
+        }}
+      />
     </div>
   );
 }
@@ -528,7 +727,7 @@ function GrowthPanel({
               <div
                 key={sk.id}
                 className={cx(
-                  "rounded-lg border p-3",
+                  "rounded-lg border p-3 transition-colors",
                   owned
                     ? "border-emerald-600 bg-emerald-950/30"
                     : sk.negative

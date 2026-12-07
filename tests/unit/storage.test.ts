@@ -148,6 +148,12 @@ describe("保存（IndexedDB）", () => {
     await expect(repo.importJson(JSON.stringify(dup), "merge")).rejects.toThrow("重複");
     const future = { format: "zero-g-academy-save", schemaVersion: SCHEMA_VERSION + 1 };
     await expect(repo.importJson(JSON.stringify(future), "merge")).rejects.toThrow("新しいバージョン");
+    const badEpithet = {
+      format: "zero-g-academy-save",
+      schemaVersion: SCHEMA_VERSION,
+      athletes: [{ ...athlete, profile: { ...athlete.profile, epithet: { bad: true } } }],
+    };
+    await expect(repo.importJson(JSON.stringify(badEpithet), "merge")).rejects.toThrow("称号");
     expect(await repo.listAthletes()).toHaveLength(0);
   });
 

@@ -129,6 +129,9 @@ export function RosterPage() {
                     {APTITUDE_LABELS[a.aptitude]}・{ROLE_LABELS[a.preferredRole].name}
                     {a.profile.graduationRank && `・ランク${a.profile.graduationRank}`}
                   </p>
+                  {typeof a.profile.epithet === "string" && a.profile.epithet.length > 0 && (
+                    <p className="truncate text-[11px] font-semibold text-sky-300">「{a.profile.epithet}」</p>
+                  )}
                   <div className="mt-1 flex flex-wrap gap-1">
                     {a.origin === "npc" && <Badge>NPC</Badge>}
                     {a.skillIds.slice(0, 3).map((id) => (

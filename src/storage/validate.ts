@@ -1,6 +1,7 @@
 import { SKILL_CATALOG } from "../data/skills";
 import { isValidStats } from "../domain/athlete/stats";
 import { ROLES, type Athlete } from "../domain/athlete/types";
+import { normalizeCareer } from "../domain/career/career";
 import { CAREER_TURNS, type CareerState } from "../domain/career/types";
 import type { LeagueSeason } from "../domain/team/league";
 import { sanitizeTactics } from "../domain/team/tactics";
@@ -44,6 +45,8 @@ export function validateAthlete(v: unknown): ValidationResult<Athlete> {
   if (!isObj(v.appearance) || !isNum(v.appearance.hue, 0, 360)) return { ok: false, error: "外観が不正です" };
   if (v.origin !== "career" && v.origin !== "npc") return { ok: false, error: "選手の出自が不正です" };
   if (!isObj(v.profile)) return { ok: false, error: "プロフィールが不正です" };
+  if (v.profile.epithet !== undefined && !isStr(v.profile.epithet, 60))
+    return { ok: false, error: `称号が不正です（${v.name}）` };
   return { ok: true, value: v as unknown as Athlete };
 }
 
@@ -82,7 +85,7 @@ export function validateCareer(v: unknown): ValidationResult<CareerState> {
   if (!Array.isArray(v.rng) || v.rng.length !== 4) return { ok: false, error: "乱数状態が不正です" };
   if (!["action", "event", "match", "graduation", "registered"].includes(v.phase as string))
     return { ok: false, error: "育成フェーズが不正です" };
-  return { ok: true, value: v as unknown as CareerState };
+  return { ok: true, value: normalizeCareer(v as unknown as CareerState) };
 }
 
 export function validateSeason(v: unknown): ValidationResult<LeagueSeason> {

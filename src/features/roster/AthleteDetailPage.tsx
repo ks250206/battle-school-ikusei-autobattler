@@ -82,7 +82,12 @@ export function AthleteDetailPage({ athleteId }: { athleteId: string }) {
                 <p className="font-mono text-4xl font-black text-amber-300" data-testid="athlete-overall">
                   {overallRating(a.stats)}
                 </p>
-                {a.profile.graduationRank && <Badge color="amber">卒業ランク {a.profile.graduationRank}</Badge>}
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {a.profile.graduationRank && <Badge color="amber">卒業ランク {a.profile.graduationRank}</Badge>}
+                  {typeof a.profile.epithet === "string" && a.profile.epithet.length > 0 && (
+                    <Badge color="sky">「{a.profile.epithet}」</Badge>
+                  )}
+                </div>
               </div>
             </div>
             <dl className="mt-3 grid grid-cols-2 gap-1 text-sm">
